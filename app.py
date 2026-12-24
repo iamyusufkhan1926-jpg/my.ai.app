@@ -6,10 +6,11 @@ from google.genai import types
 st.set_page_config(page_title="My AI App", page_icon="🤖")
 st.title("🤖 My AI Assistant")
 
-client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
+if "client" not in st.session_state:
+    st.session_state.client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
 if "chat_session" not in st.session_state:
-    st.session_state.chat_session = client.chats.create(
+    st.session_state.chat_session = st.session_state.client.chats.create(
         model="gemini-3.5-flash-lite",
         config=types.GenerateContentConfig(
             system_instruction="You are a helpful, concise, and friendly AI assistant.",
