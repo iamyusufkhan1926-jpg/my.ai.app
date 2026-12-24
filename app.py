@@ -1,5 +1,6 @@
-import io
 import os
+import urllib.parse
+import requests
 import streamlit as st
 from google import genai
 from google.genai import types
@@ -14,7 +15,7 @@ with st.sidebar:
     st.header("Mode")
     mode = st.radio("Choose a tool:", ["💬 Chat", "🎨 Image Generator"])
 
-# --- MODE 1: TEXT CHAT ---
+# --- MODE 1: TEXT CHAT (FREE GEMINI) ---
 if mode == "💬 Chat":
     st.title("🤖 My AI Assistant")
 
@@ -48,7 +49,7 @@ if mode == "💬 Chat":
                 except Exception as e:
                     st.error(f"An error occurred: {e}")
 
-# --- MODE 2: IMAGE GENERATOR ---
+# --- MODE 2: IMAGE GENERATOR (100% FREE, NO KEY NEEDED) ---
 else:
     st.title("🎨 AI Image Generator")
     image_prompt = st.chat_input("Describe the image you want to create...")
@@ -60,31 +61,16 @@ else:
         with st.chat_message("assistant"):
             with st.spinner("Generating image..."):
                 try:
-                    response = st.session_state.client.models.generate_content(
-                        model="gemini-3.1-flash-lite-image",
-                        contents=image_prompt,
-                        config=types.GenerateContentConfig(
-                            response_modalities=["IMAGE"]
-                        ),
+                    encoded_prompt = urllib.parse.quote(image_prompt)
+                    image_url = f"https://pollinations.ai{encoded_prompt}?nologo=true"
+                    img_bytes = requests.get(image_url).content
+
+                    st.image(img_bytes, caption=image_prompt)
+                    st.download_button(
+                        label="Download Image",
+                        data=img_bytes,
+                        file_name="ai_generated.png",
+                        mime="image/png",
                     )
-                    image_found = False
-                    for part in response.parts:
-                        if part.inline_data:
-                            img = part.as_image()
-                            st.image(img, caption=image_prompt)
-
-                            # Convert to bytes for the download button
-                            buf = io.BytesIO()
-                            img.save(buf, format="PNG")
-                            st.download_button(
-                                label="Download Image",
-                                data=buf.getvalue(),
-                                file_name="ai_generated.png",
-                                mime="image/png",
-                            )
-                            image_found = True
-
-                    if not image_found:
-                        st.warning("No image was returned. Try rephrasing your prompt.")
                 except Exception as e:
                     st.error(f"An error occurred: {e}")
