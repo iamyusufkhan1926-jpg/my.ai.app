@@ -62,13 +62,14 @@ else:
             with st.spinner("Generating image..."):
                 try:
                     encoded_prompt = urllib.parse.quote(image_prompt)
-                    image_url = f"https://pollinations.ai{encoded_prompt}?nologo=true"
-                    img_bytes = requests.get(image_url).content
+                    image_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=768&height=768&nologo=true"
+                    response = requests.get(image_url, timeout=60)
+                    response.raise_for_status()
 
-                    st.image(img_bytes, caption=image_prompt)
+                    st.image(response.content, caption=image_prompt)
                     st.download_button(
                         label="Download Image",
-                        data=img_bytes,
+                        data=response.content,
                         file_name="ai_generated.png",
                         mime="image/png",
                     )
