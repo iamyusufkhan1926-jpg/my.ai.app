@@ -5,19 +5,61 @@ import streamlit as st
 from google import genai
 from google.genai import types
 
-st.set_page_config(page_title="My AI Studio", page_icon="🎨")
+# --- 1. CUSTOM BRANDING (Change these to make it yours!) ---
+APP_NAME = "Y.K.A.I."
+APP_ICON = "🚀"
+WELCOME_TEXT = "Welcome! Ask me anything or generate custom AI art."
 
+st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON)
+
+# --- 2. PASSWORD PROTECTION ---
+def check_password():
+    if "authenticated" not in st.session_state:
+        st.session_state.authenticated = False
+
+    if st.session_state.authenticated:
+        return True
+
+    st.title(f"{APP_ICON} {APP_NAME}")
+    st.caption("Private access only. Enter the password to continue.")
+    password_input = st.text_input("App Password", type="password")
+
+    if st.button("Unlock App"):
+        correct_password = os.environ.get("APP_PASSWORD")
+        if correct_password and password_input == correct_password:
+            st.session_state.authenticated = True
+            st.rerun()
+        else:
+            st.error("Incorrect password. Please try again.")
+    return False
+
+if not check_password():
+    st.stop()
+
+# --- 3. INITIALIZE GEMINI CLIENT ---
 if "client" not in st.session_state:
     st.session_state.client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
-# Sidebar mode switcher
+# --- 4. SIDEBAR CONTROLS ---
 with st.sidebar:
-    st.header("Mode")
+    st.title(f"{APP_ICON} {APP_NAME}")
     mode = st.radio("Choose a tool:", ["💬 Chat", "🎨 Image Generator"])
+    st.divider()
+    if mode == "💬 Chat" and st.button("🗑️ Clear Chat"):
+        st.session_state.messages = []
+        st.session_state.chat_session = st.session_state.client.chats.create(
+            model="gemini-3.5-flash-lite",
+            config=types.GenerateContentConfig(
+                system_instruction="You are a helpful, concise, and friendly AI assistant.",
+                temperature=0.7,
+            )
+        )
+        st.rerun()
 
-# --- MODE 1: TEXT CHAT (FREE GEMINI) ---
+# --- 5. MODE 1: TEXT CHAT ---
 if mode == "💬 Chat":
-    st.title("🤖 My AI Assistant")
+    st.title(f"{APP_ICON} {APP_NAME}")
+    st.caption(WELCOME_TEXT)
 
     if "chat_session" not in st.session_state:
         st.session_state.chat_session = st.session_state.client.chats.create(
@@ -49,9 +91,10 @@ if mode == "💬 Chat":
                 except Exception as e:
                     st.error(f"An error occurred: {e}")
 
-# --- MODE 2: IMAGE GENERATOR (100% FREE, NO KEY NEEDED) ---
+# --- 6. MODE 2: IMAGE GENERATOR ---
 else:
     st.title("🎨 AI Image Generator")
+    st.caption("Describe an image and wait ~15 seconds for it to generate.")
     image_prompt = st.chat_input("Describe the image you want to create...")
 
     if image_prompt:
