@@ -24,36 +24,57 @@ st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON)
 
 # --- 2. INITIALIZE COOKIE MANAGER ---
 cookie_manager = stx.CookieManager()
-time.sleep(0.2)
-
 now = time.time()
 
-# --- 3. CHECK ACTIVE MONTHLY SUBSCRIPTION (30 DAYS) ---
-active_tier = cookie_manager.get("ykai_tier") or "Free"
-sub_start = cookie_manager.get("ykai_sub_start")
+# --- 3. CHECK ACTIVE MONTHLY SUBSCRIPTION (SESSION STATE + COOKIES) ---
+if "active_tier" not in st.session_state:
+    saved_tier = cookie_manager.get("ykai_tier")
+    saved_sub_start = cookie_manager.get("ykai_sub_start")
 
-if active_tier != "Free" and sub_start:
-    days_elapsed = (now - float(sub_start)) / 86400
-    if days_elapsed >= SUBSCRIPTION_DAYS:
-        active_tier = "Free"
-        cookie_manager.set("ykai_tier", "Free", key="expire_tier")
-        days_left_in_month = 0
+    if saved_tier and saved_tier != "Free" and saved_sub_start:
+        days_elapsed = (now - float(saved_sub_start)) / 86400
+        if days_elapsed >= SUBSCRIPTION_DAYS:
+            st.session_state.active_tier = "Free"
+            st.session_state.sub_start = None
+        else:
+            st.session_state.active_tier = saved_tier
+            st.session_state.sub_start = float(saved_sub_start)
     else:
-        days_left_in_month = int(SUBSCRIPTION_DAYS - days_elapsed)
+        st.session_state.active_tier = "Free"
+        st.session_state.sub_start = None
+
+active_tier = st.session_state.active_tier
+if active_tier != "Free" and st.session_state.sub_start:
+    days_left_in_month = max(1, int(SUBSCRIPTION_DAYS - ((now - st.session_state.sub_start) / 86400)))
 else:
-    active_tier = "Free"
     days_left_in_month = 0
 
 daily_hours_allowed = TIERS[active_tier]["hours"]
 
+# Helper to read codes safely from both st.secrets and os.environ
+def get_tier_codes(env_var):
+    raw = ""
+    try:
+        if env_var in st.secrets:
+            raw = str(st.secrets[env_var])
+    except Exception:
+        pass
+    if not raw:
+        raw = os.environ.get(env_var, "")
+    return [c.strip().upper() for c in raw.split(",") if c.strip()]
+
 def try_unlock_code(entered_code):
-    code = entered_code.strip()
+    code = entered_code.strip().upper()
+    if not code:
+        return None
     for tier_name, info in TIERS.items():
         if info["env_var"]:
-            valid_list = [c.strip() for c in os.environ.get(info["env_var"], "").split(",") if c.strip()]
+            valid_list = get_tier_codes(info["env_var"])
             if code in valid_list:
+                st.session_state.active_tier = tier_name
+                st.session_state.sub_start = time.time()
                 cookie_manager.set("ykai_tier", tier_name, key=f"set_{tier_name}")
-                cookie_manager.set("ykai_sub_start", str(time.time()), key=f"sub_{tier_name}")
+                cookie_manager.set("ykai_sub_start", str(st.session_state.sub_start), key=f"sub_{tier_name}")
                 return tier_name
     return None
 
@@ -87,28 +108,29 @@ def render_upgrade_panel():
             unlocked = try_unlock_code(user_code)
             if unlocked:
                 st.success(f"🎉 {unlocked} Plan activated for 30 days!")
-                time.sleep(1)
+                time.sleep(0.8)
                 st.rerun()
             else:
-                st.error("Invalid activation code. Please check and try again.")
+                st.error("Invalid activation code. Check Streamlit Secrets and try again.")
 
 # --- 4. DAILY HOURS & 24-HOUR COOLDOWN CHECK ---
 if daily_hours_allowed < 24:
-    trial_start = cookie_manager.get("ykai_trial_start")
-    if trial_start is None:
-        trial_start = now
-        cookie_manager.set("ykai_trial_start", str(trial_start), key="start_day")
-    else:
-        trial_start = float(trial_start)
+    if "trial_start" not in st.session_state:
+        cookie_trial = cookie_manager.get("ykai_trial_start")
+        if cookie_trial is None:
+            st.session_state.trial_start = now
+            cookie_manager.set("ykai_trial_start", str(now), key="start_day")
+        else:
+            st.session_state.trial_start = float(cookie_trial)
 
-    elapsed_seconds = now - trial_start
+    elapsed_seconds = now - st.session_state.trial_start
     limit_seconds = daily_hours_allowed * 3600
     cooldown_seconds = COOLDOWN_HOURS * 3600
 
     if elapsed_seconds >= cooldown_seconds:
-        trial_start = now
+        st.session_state.trial_start = now
         elapsed_seconds = 0
-        cookie_manager.set("ykai_trial_start", str(trial_start), key="reset_day")
+        cookie_manager.set("ykai_trial_start", str(now), key="reset_day")
 
     if elapsed_seconds >= limit_seconds:
         secs_left = int(cooldown_seconds - elapsed_seconds)
@@ -155,9 +177,11 @@ with st.sidebar:
             if st.button("🔓 Activate", key="side_act", use_container_width=True):
                 unlocked = try_unlock_code(side_code)
                 if unlocked:
+                    st.success(f"🎉 {unlocked} Plan activated!")
+                    time.sleep(0.8)
                     st.rerun()
                 else:
-                    st.error("Invalid code.")
+                    st.error("Invalid code. Check Streamlit Secrets.")
 
     st.divider()
     mode = st.radio("Choose a tool:", ["💬 Chat", "🎨 Image Generator"])
@@ -216,11 +240,3 @@ else:
         with st.chat_message("assistant"):
             with st.spinner("Generating image..."):
                 try:
-                    encoded_prompt = urllib.parse.quote(image_prompt, safe="")
-                    image_url = f"https://pollinations.ai{encoded_prompt}?width=768&height=768&nologo=true"
-                    response = requests.get(image_url, timeout=60)
-                    response.raise_for_status()
-                    st.image(response.content, caption=image_prompt)
-                    st.download_button("Download Image", data=response.content, file_name="ykai_generated.png", mime="image/png")
-                except Exception as e:
-                    st.error(f"An error occurred: {e}")
