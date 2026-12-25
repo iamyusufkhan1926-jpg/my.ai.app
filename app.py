@@ -25,13 +25,12 @@ time.sleep(0.2)
 if "pro_unlocked" not in st.session_state:
     st.session_state.pro_unlocked = cookie_manager.get("ykai_vip") == "true"
 
-# --- 3. 1-HOUR DAILY TRIAL TIMER LOGIC ---
+# --- 3. DAILY TRIAL TIMER LOGIC ---
 now = time.time()
 trial_start = cookie_manager.get("ykai_trial_start")
 
 if not st.session_state.pro_unlocked:
     if trial_start is None:
-        # First visit or 24 hours have passed: start a fresh 1-hour free window!
         trial_start = now
         cookie_manager.set("ykai_trial_start", str(trial_start), key="set_trial")
     else:
@@ -41,13 +40,13 @@ if not st.session_state.pro_unlocked:
     free_limit_seconds = FREE_HOURS * 3600
     cooldown_limit_seconds = COOLDOWN_HOURS * 3600
 
-    # If 24 hours have passed since yesterday's session started, reset their 1-hour timer
+    # If 24 hours have passed since yesterday's session started, reset their timer
     if elapsed_seconds >= cooldown_limit_seconds:
         trial_start = now
         elapsed_seconds = 0
         cookie_manager.set("ykai_trial_start", str(trial_start), key="reset_trial")
 
-    # Check if their 1-hour free window is over
+    # Check if their free window is over
     if elapsed_seconds >= free_limit_seconds:
         seconds_until_reset = int(cooldown_limit_seconds - elapsed_seconds)
         hours_left = seconds_until_reset // 3600
@@ -96,7 +95,7 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-# --- 5. MODE 1: TEXT CHAT ---
+# --- 5. MODE 1: TEXT CHAT (FIXED URL) ---
 if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
     st.caption("Ask me anything!")
@@ -143,7 +142,7 @@ else:
             with st.spinner("Generating image..."):
                 try:
                     encoded_prompt = urllib.parse.quote(image_prompt)
-                    image_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=768&height=768&nologo=true"
+                    image_url = f"https://pollinations.ai{encoded_prompt}?width=768&height=768&nologo=true"
                     response = requests.get(image_url, timeout=60)
                     response.raise_for_status()
                     st.image(response.content, caption=image_prompt)
