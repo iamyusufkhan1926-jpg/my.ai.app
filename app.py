@@ -8,20 +8,17 @@ import extra_streamlit_components as stx
 # --- 1. SETTINGS & BRANDING ---
 APP_NAME = "Y.K.A.I."
 APP_ICON = "⚡"
-STORE_LINK = "https://payhip.com"  # Replace with your free Payhip or Gumroad link
+STORE_LINK = "https://payhip.com"
 
-FREE_HOURS = 4        # Number of free hours allowed per day (change to 2 if you want)
-COOLDOWN_HOURS = 24   # Hours before the free trial resets
+FREE_HOURS = 4
+COOLDOWN_HOURS = 24
 
 st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON)
 
 # --- 2. INITIALIZE COOKIE MANAGER ---
 cookie_manager = stx.CookieManager()
-
-# Give cookies a brief moment to load on first render
 time.sleep(0.2)
 
-# Check if user already unlocked VIP
 if "pro_unlocked" not in st.session_state:
     st.session_state.pro_unlocked = cookie_manager.get("ykai_vip") == "true"
 
@@ -40,13 +37,11 @@ if not st.session_state.pro_unlocked:
     free_limit_seconds = FREE_HOURS * 3600
     cooldown_limit_seconds = COOLDOWN_HOURS * 3600
 
-    # If 24 hours have passed since yesterday's session started, reset their timer
     if elapsed_seconds >= cooldown_limit_seconds:
         trial_start = now
         elapsed_seconds = 0
         cookie_manager.set("ykai_trial_start", str(trial_start), key="reset_trial")
 
-    # Check if their free window is over
     if elapsed_seconds >= free_limit_seconds:
         seconds_until_reset = int(cooldown_limit_seconds - elapsed_seconds)
         hours_left = seconds_until_reset // 3600
@@ -74,7 +69,6 @@ if not st.session_state.pro_unlocked:
                     st.error("Invalid VIP code.")
         st.stop()
     else:
-        # Calculate remaining free minutes to show in the sidebar
         mins_remaining = int((free_limit_seconds - elapsed_seconds) // 60)
 else:
     mins_remaining = None
@@ -95,7 +89,7 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-# --- 5. MODE 1: TEXT CHAT (FIXED URL) ---
+# --- 5. MODE 1: TEXT CHAT (FIXED 405 ERROR — ZERO API KEY) ---
 if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
     st.caption("Ask me anything!")
@@ -115,12 +109,15 @@ if mode == "💬 Chat":
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
                 try:
-                    api_messages = [
-                        {"role": "system", "content": "You are Y.K.A.I., a helpful, concise, and friendly AI assistant."}
-                    ] + st.session_state.messages
-                    response = requests.post(
-                        "https://pollinations.ai",
-                        json={"messages": api_messages, "model": "openai"},
+                    # Build recent conversation context into a single prompt
+                    recent_chat = "\n".join(
+                        [f"{m['role'].capitalize()}: {m['content']}" for m in st.session_state.messages[-6:]]
+                    )
+                    full_prompt = f"You are Y.K.A.I., a helpful, concise, and friendly AI assistant.\n\n{recent_chat}\nAssistant:"
+                    encoded_text = urllib.parse.quote(full_prompt)
+
+                    response = requests.get(
+                        f"https://pollinations.ai{encoded_text}",
                         timeout=60
                     )
                     response.raise_for_status()
