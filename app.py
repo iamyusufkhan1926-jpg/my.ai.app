@@ -4,7 +4,6 @@ import urllib.parse
 import requests
 import streamlit as st
 import extra_streamlit_components as stx
-from duckduckgo_search import DDGS
 
 # --- 1. SETTINGS & BRANDING ---
 APP_NAME = "Y.K.A.I."
@@ -90,7 +89,7 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-# --- 5. MODE 1: TEXT CHAT (FREE & KEYLESS VIA DUCKDUCKGO) ---
+# --- 5. MODE 1: FREE KEYLESS TEXT CHAT (VIA LLM7.IO) ---
 if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
     st.caption("Ask me anything!")
@@ -110,11 +109,18 @@ if mode == "💬 Chat":
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
                 try:
-                    recent_chat = "\n".join(
-                        [f"{m['role'].capitalize()}: {m['content']}" for m in st.session_state.messages[-6:]]
+                    api_messages = [
+                        {"role": "system", "content": "You are Y.K.A.I., a helpful, concise, and friendly AI assistant."}
+                    ] + st.session_state.messages[-10:]
+
+                    response = requests.post(
+                        "https://llm7.io",
+                        headers={"Authorization": "Bearer unused", "Content-Type": "application/json"},
+                        json={"model": "gpt-4o-mini", "messages": api_messages},
+                        timeout=60
                     )
-                    full_prompt = f"You are Y.K.A.I., a helpful and concise AI assistant.\n\n{recent_chat}\nAssistant:"
-                    ai_reply = DDGS().chat(full_prompt, model="gpt-4o-mini")
+                    response.raise_for_status()
+                    ai_reply = response.json()["choices"][0]["message"]["content"]
 
                     st.markdown(ai_reply)
                     st.session_state.messages.append({"role": "assistant", "content": ai_reply})
