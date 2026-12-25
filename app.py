@@ -4,6 +4,7 @@ import urllib.parse
 import requests
 import streamlit as st
 import extra_streamlit_components as stx
+from duckduckgo_search import DDGS
 
 # --- 1. SETTINGS & BRANDING ---
 APP_NAME = "Y.K.A.I."
@@ -89,7 +90,7 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-# --- 5. MODE 1: TEXT CHAT (COMPACT URL — PREVENTS 404 ERROR) ---
+# --- 5. MODE 1: TEXT CHAT (FREE & KEYLESS VIA DUCKDUCKGO) ---
 if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
     st.caption("Ask me anything!")
@@ -109,15 +110,14 @@ if mode == "💬 Chat":
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
                 try:
-                    # Keep the URL short and pass system instructions via query parameter
-                    encoded_prompt = urllib.parse.quote(user_prompt, safe="")
-                    system_msg = urllib.parse.quote("You are Y.K.A.I., a helpful and concise AI assistant.", safe="")
-                    chat_url = f"https://text.pollinations.ai/{encoded_prompt}?system={system_msg}"
+                    recent_chat = "\n".join(
+                        [f"{m['role'].capitalize()}: {m['content']}" for m in st.session_state.messages[-6:]]
+                    )
+                    full_prompt = f"You are Y.K.A.I., a helpful and concise AI assistant.\n\n{recent_chat}\nAssistant:"
+                    ai_reply = DDGS().chat(full_prompt, model="gpt-4o-mini")
 
-                    response = requests.get(chat_url, timeout=60)
-                    response.raise_for_status()
-                    st.markdown(response.text)
-                    st.session_state.messages.append({"role": "assistant", "content": response.text})
+                    st.markdown(ai_reply)
+                    st.session_state.messages.append({"role": "assistant", "content": ai_reply})
                 except Exception as e:
                     st.error(f"An error occurred: {e}")
 
