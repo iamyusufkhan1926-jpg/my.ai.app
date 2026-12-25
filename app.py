@@ -89,7 +89,7 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-# --- 5. MODE 1: TEXT CHAT (ADDED 'text.' SUBDOMAIN) ---
+# --- 5. MODE 1: TEXT CHAT (COMPACT URL — PREVENTS 404 ERROR) ---
 if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
     st.caption("Ask me anything!")
@@ -109,13 +109,11 @@ if mode == "💬 Chat":
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
                 try:
-                    recent_chat = " | ".join(
-                        [f"{m['role'].capitalize()}: {m['content']}" for m in st.session_state.messages[-6:]]
-                    )
-                    full_prompt = f"You are Y.K.A.I., a helpful and concise AI assistant. Conversation: {recent_chat} | Assistant:"
-                    encoded_text = urllib.parse.quote(full_prompt, safe="")
+                    # Keep the URL short and pass system instructions via query parameter
+                    encoded_prompt = urllib.parse.quote(user_prompt, safe="")
+                    system_msg = urllib.parse.quote("You are Y.K.A.I., a helpful and concise AI assistant.", safe="")
+                    chat_url = f"https://text.pollinations.ai/{encoded_prompt}?system={system_msg}"
 
-                    chat_url = "https://" + "text.pollinations.ai/" + encoded_text
                     response = requests.get(chat_url, timeout=60)
                     response.raise_for_status()
                     st.markdown(response.text)
@@ -123,7 +121,7 @@ if mode == "💬 Chat":
                 except Exception as e:
                     st.error(f"An error occurred: {e}")
 
-# --- 6. MODE 2: IMAGE GENERATOR (ADDED 'image.' SUBDOMAIN) ---
+# --- 6. MODE 2: IMAGE GENERATOR ---
 else:
     st.title(f"🎨 {APP_NAME} — Image Studio")
     st.caption("Describe an image and wait ~15 seconds for it to generate.")
@@ -136,7 +134,7 @@ else:
             with st.spinner("Generating image..."):
                 try:
                     encoded_prompt = urllib.parse.quote(image_prompt, safe="")
-                    image_url = "https://" + "image.pollinations.ai/prompt/" + encoded_prompt + "?width=768&height=768&nologo=true"
+                    image_url = f"https://pollinations.ai{encoded_prompt}?width=768&height=768&nologo=true"
                     response = requests.get(image_url, timeout=60)
                     response.raise_for_status()
                     st.image(response.content, caption=image_prompt)
