@@ -7,7 +7,7 @@ from google.genai import types
 
 # --- 1. CUSTOM BRANDING (Change these to make it yours!) ---
 APP_NAME = "Y.K.A.I."
-APP_ICON = "🚀"
+APP_ICON = "ai.generated.png"
 WELCOME_TEXT = "Welcome! Ask me anything or generate custom AI art."
 
 st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON)
