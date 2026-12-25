@@ -5,13 +5,20 @@ import requests
 import streamlit as st
 import extra_streamlit_components as stx
 
-# --- 1. SETTINGS & BRANDING ---
+# --- 1. SETTINGS & TIER CONFIGURATION ---
 APP_NAME = "Y.K.A.I."
 APP_ICON = "⚡"
-STORE_LINK = "https://payhip.com"
 
-FREE_HOURS = 4
 COOLDOWN_HOURS = 24
+SUBSCRIPTION_DAYS = 30
+
+TIERS = {
+    "Free":    {"hours": 4,  "price": "₹0",    "qr": None,             "env_var": None},
+    "Lite":    {"hours": 10, "price": "₹100",  "qr": "qr_lite.png",    "env_var": "LITE_CODES"},
+    "Amateur": {"hours": 15, "price": "₹500",  "qr": "qr_amateur.png", "env_var": "AMATEUR_CODES"},
+    "Pro":     {"hours": 18, "price": "₹1000", "qr": "qr_pro.png",     "env_var": "PRO_CODES"},
+    "Pro Max": {"hours": 24, "price": "₹1500", "qr": "qr_promax.png",  "env_var": "PROMAX_CODES"},
+}
 
 st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON)
 
@@ -19,68 +26,138 @@ st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON)
 cookie_manager = stx.CookieManager()
 time.sleep(0.2)
 
-if "pro_unlocked" not in st.session_state:
-    st.session_state.pro_unlocked = cookie_manager.get("ykai_vip") == "true"
-
-# --- 3. DAILY TRIAL TIMER LOGIC ---
 now = time.time()
-trial_start = cookie_manager.get("ykai_trial_start")
 
-if not st.session_state.pro_unlocked:
+# --- 3. CHECK ACTIVE MONTHLY SUBSCRIPTION (30 DAYS) ---
+active_tier = cookie_manager.get("ykai_tier") or "Free"
+sub_start = cookie_manager.get("ykai_sub_start")
+
+if active_tier != "Free" and sub_start:
+    days_elapsed = (now - float(sub_start)) / 86400
+    if days_elapsed >= SUBSCRIPTION_DAYS:
+        active_tier = "Free"
+        cookie_manager.set("ykai_tier", "Free", key="expire_tier")
+        days_left_in_month = 0
+    else:
+        days_left_in_month = int(SUBSCRIPTION_DAYS - days_elapsed)
+else:
+    active_tier = "Free"
+    days_left_in_month = 0
+
+daily_hours_allowed = TIERS[active_tier]["hours"]
+
+def try_unlock_code(entered_code):
+    code = entered_code.strip()
+    for tier_name, info in TIERS.items():
+        if info["env_var"]:
+            valid_list = [c.strip() for c in os.environ.get(info["env_var"], "").split(",") if c.strip()]
+            if code in valid_list:
+                cookie_manager.set("ykai_tier", tier_name, key=f"set_{tier_name}")
+                cookie_manager.set("ykai_sub_start", str(time.time()), key=f"sub_{tier_name}")
+                return tier_name
+    return None
+
+def render_upgrade_panel():
+    st.subheader("💎 Upgrade Your Daily Limit (30-Day Plans)")
+    selected_plan = st.radio(
+        "Select a monthly plan to view its fixed-amount QR code:",
+        [
+            "Lite — ₹100/month (10 hours/day)",
+            "Amateur — ₹500/month (15 hours/day)",
+            "Pro — ₹1000/month (18 hours/day)",
+            "Pro Max — ₹1500/month (24 hours/day)",
+        ]
+    )
+    plan_key = selected_plan.split(" — ")[0]
+    plan_info = TIERS[plan_key]
+
+    col1, col2 = st.columns([1, 1])
+    with col1:
+        st.markdown(f"**Scan to Pay Exact Amount: {plan_info['price']}**")
+        if os.path.exists(plan_info["qr"]):
+            st.image(plan_info["qr"], caption=f"{plan_key} Plan — {plan_info['price']} / month (No less, no more)", width=230)
+        else:
+            st.error(f"Missing `{plan_info['qr']}` in GitHub! Please upload it next to app.py.")
+
+    with col2:
+        st.markdown("**Enter Your Activation Code**")
+        st.caption("Paste the code you received after paying:")
+        user_code = st.text_input("Activation Code", type="password", placeholder="e.g. PRO-301", key="main_code_input")
+        if st.button("🔓 Activate Monthly Plan", use_container_width=True):
+            unlocked = try_unlock_code(user_code)
+            if unlocked:
+                st.success(f"🎉 {unlocked} Plan activated for 30 days!")
+                time.sleep(1)
+                st.rerun()
+            else:
+                st.error("Invalid activation code. Please check and try again.")
+
+# --- 4. DAILY HOURS & 24-HOUR COOLDOWN CHECK ---
+if daily_hours_allowed < 24:
+    trial_start = cookie_manager.get("ykai_trial_start")
     if trial_start is None:
         trial_start = now
-        cookie_manager.set("ykai_trial_start", str(trial_start), key="set_trial")
+        cookie_manager.set("ykai_trial_start", str(trial_start), key="start_day")
     else:
         trial_start = float(trial_start)
 
     elapsed_seconds = now - trial_start
-    free_limit_seconds = FREE_HOURS * 3600
-    cooldown_limit_seconds = COOLDOWN_HOURS * 3600
+    limit_seconds = daily_hours_allowed * 3600
+    cooldown_seconds = COOLDOWN_HOURS * 3600
 
-    if elapsed_seconds >= cooldown_limit_seconds:
+    if elapsed_seconds >= cooldown_seconds:
         trial_start = now
         elapsed_seconds = 0
-        cookie_manager.set("ykai_trial_start", str(trial_start), key="reset_trial")
+        cookie_manager.set("ykai_trial_start", str(trial_start), key="reset_day")
 
-    if elapsed_seconds >= free_limit_seconds:
-        seconds_until_reset = int(cooldown_limit_seconds - elapsed_seconds)
-        hours_left = seconds_until_reset // 3600
-        mins_left = (seconds_until_reset % 3600) // 60
+    if elapsed_seconds >= limit_seconds:
+        secs_left = int(cooldown_seconds - elapsed_seconds)
+        hrs_left = secs_left // 3600
+        mins_left = (secs_left % 3600) // 60
 
-        st.title(f"⏳ {APP_NAME} — Daily Free Time Ended")
+        st.title(f"⏳ {APP_NAME} — Daily Limit Reached ({active_tier} Plan)")
         st.warning(
-            f"You have used your **{FREE_HOURS} hour(s)** of free access for today.\n\n"
-            f"🕒 Your next free session unlocks automatically in **{hours_left}h {mins_left}m**, "
-            f"or you can unlock unlimited 24/7 access now!"
+            f"You have used your **{daily_hours_allowed} hours** for today on the **{active_tier}** plan.\n\n"
+            f"🕒 Your next {daily_hours_allowed}-hour session opens automatically in **{hrs_left}h {mins_left}m**, "
+            f"or scan a fixed-amount QR code below to upgrade:"
         )
-
-        col1, col2 = st.columns(2)
-        with col1:
-            st.link_button("💎 Unlock Unlimited Access ($5)", STORE_LINK, use_container_width=True)
-        with col2:
-            vip_code = st.text_input("Have a VIP Code?", type="password", label_visibility="collapsed", placeholder="Enter VIP Code...")
-            if st.button("Unlock Now", use_container_width=True):
-                valid_codes = [c.strip() for c in os.environ.get("PRO_CODES", "YKAI-VIP-101").split(",")]
-                if vip_code in valid_codes:
-                    st.session_state.pro_unlocked = True
-                    cookie_manager.set("ykai_vip", "true", key="set_vip")
-                    st.rerun()
-                else:
-                    st.error("Invalid VIP code.")
+        render_upgrade_panel()
         st.stop()
     else:
-        mins_remaining = int((free_limit_seconds - elapsed_seconds) // 60)
+        mins_remaining = int((limit_seconds - elapsed_seconds) // 60)
 else:
     mins_remaining = None
 
-# --- 4. SIDEBAR & TIMER DISPLAY ---
+# --- 5. SIDEBAR STATUS & QR UPGRADE MENU ---
 with st.sidebar:
     st.title(f"{APP_ICON} {APP_NAME}")
-    if st.session_state.pro_unlocked:
-        st.success("💎 **VIP Unlimited Active**")
+
+    if active_tier == "Pro Max":
+        st.success(f"👑 **Pro Max Plan** (24h Unlimited)\n\nValid for **{days_left_in_month} days**")
+    elif active_tier != "Free":
+        st.success(f"💎 **{active_tier} Plan** ({daily_hours_allowed}h/day)\n\nValid for **{days_left_in_month} days**")
+        st.info(f"⏳ Today's Time Left: **{mins_remaining // 60}h {mins_remaining % 60}m**")
     else:
-        st.info(f"⏳ Free Time Left: **{mins_remaining} min**")
-        st.link_button("💎 Remove Time Limit ($5)", STORE_LINK, use_container_width=True)
+        st.info(f"🆓 **Free Plan** (4h/day)\n\n⏳ Time Left Today: **{mins_remaining // 60}h {mins_remaining % 60}m**")
+
+    if active_tier != "Pro Max":
+        with st.expander("🚀 Upgrade Daily Hours (QR)", expanded=True):
+            side_plan = st.selectbox("Select Plan:", ["Lite (₹100)", "Amateur (₹500)", "Pro (₹1000)", "Pro Max (₹1500)"])
+            plan_key = side_plan.split(" (")[0]
+            qr_file = TIERS[plan_key]["qr"]
+
+            if os.path.exists(qr_file):
+                st.image(qr_file, caption=f"Scan to pay {TIERS[plan_key]['price']} / month")
+            else:
+                st.error(f"Missing `{qr_file}` in GitHub!")
+
+            side_code = st.text_input("Enter Activation Code", type="password", key="side_code")
+            if st.button("🔓 Activate", key="side_act", use_container_width=True):
+                unlocked = try_unlock_code(side_code)
+                if unlocked:
+                    st.rerun()
+                else:
+                    st.error("Invalid code.")
 
     st.divider()
     mode = st.radio("Choose a tool:", ["💬 Chat", "🎨 Image Generator"])
@@ -89,10 +166,10 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-# --- 5. MODE 1: FREE KEYLESS TEXT CHAT (VIA LLM7.IO) ---
+# --- 6. MODE 1: FREE KEYLESS TEXT CHAT ---
 if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
-    st.caption("Ask me anything!")
+    st.caption(f"Current Plan: **{active_tier}** ({daily_hours_allowed} hours/day)")
 
     if "messages" not in st.session_state:
         st.session_state.messages = []
@@ -127,7 +204,7 @@ if mode == "💬 Chat":
                 except Exception as e:
                     st.error(f"An error occurred: {e}")
 
-# --- 6. MODE 2: IMAGE GENERATOR ---
+# --- 7. MODE 2: IMAGE GENERATOR ---
 else:
     st.title(f"🎨 {APP_NAME} — Image Studio")
     st.caption("Describe an image and wait ~15 seconds for it to generate.")
