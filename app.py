@@ -1,6 +1,6 @@
 import os
 import time
-import urllib.parse
+import base64
 import requests
 import streamlit as st
 import extra_streamlit_components as stx
@@ -185,24 +185,30 @@ else:
     if img_prompt := st.chat_input("Describe the image you want to create..."):
         st.chat_message("user").markdown(img_prompt)
         with st.chat_message("assistant"):
-            with st.spinner("Enhancing prompt & rendering 1024x1024 HD image..."):
+            with st.spinner("Generating HD image with Flux..."):
                 try:
                     final_prompt = f"{img_prompt}, {style}, ultra detailed, sharp focus, masterpiece"
                     if enhance:
                         try:
                             boost = st.session_state.g4f_client.chat.completions.create(
                                 model="",
-                                messages=[{"role": "user", "content": f"Rewrite this image idea into a vivid, detailed 1-sentence visual prompt in English (no quotes): {img_prompt} ({style})"}]
+                                messages=[
+                                    {"role": "system", "content": "You are an art director. Expand the user's idea into a vivid, detailed 1-sentence image description. Output ONLY the description."},
+                                    {"role": "user", "content": f"{img_prompt} in {style} style"}
+                                ]
                             )
-                            final_prompt = boost.choices[0].message.content.strip()
+                            boosted_text = boost.choices[0].message.content.strip()
+                            if boosted_text and "can't" not in boosted_text.lower() and "sorry" not in boosted_text.lower():
+                                final_prompt = boosted_text
                         except Exception:
                             pass
 
-                    encoded = urllib.parse.quote(final_prompt, safe="")
-                    url = "https://" + "image.pollinations.ai/prompt/" + encoded + "?model=flux&width=1024&height=1024&enhance=true&nologo=true"
-                    res = requests.get(url, timeout=90)
-                    res.raise_for_status()
-                    st.image(res.content, caption=final_prompt)
-                    st.download_button("Download HD Image", data=res.content, file_name="ykai_hd.png", mime="image/png")
-                except Exception as e:
-                    st.error(f"An error occurred: {e}")
+                    img_res = st.session_state.g4f_client.images.generate(
+                        model="flux",
+                        prompt=final_prompt,
+                        response_format="b64_json"
+                    )
+                    item = img_res.data[0]
+                    if getattr(item, "b64_json", None):
+                        img_bytes = base64.b64decode(item.b64_json)
+                    else:
