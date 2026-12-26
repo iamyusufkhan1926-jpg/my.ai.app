@@ -215,7 +215,7 @@ if mode == "💬 Chat":
                     ] + st.session_state.messages[-10:]
 
                     response = requests.post(
-                        "https://llm7.io",
+                        "https://api.llm7.io/v1/chat/completions",
                         headers={"Authorization": "Bearer unused", "Content-Type": "application/json"},
                         json={"model": "gpt-4o-mini", "messages": api_messages},
                         timeout=60
@@ -240,3 +240,11 @@ else:
         with st.chat_message("assistant"):
             with st.spinner("Generating image..."):
                 try:
+                    encoded_prompt = urllib.parse.quote(image_prompt, safe="")
+                    image_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=768&height=768&nologo=true"
+                    response = requests.get(image_url, timeout=60)
+                    response.raise_for_status()
+                    st.image(response.content, caption=image_prompt)
+                    st.download_button("Download Image", data=response.content, file_name="ykai_generated.png", mime="image/png")
+                except Exception as e:
+                    st.error(f"An error occurred: {e}")
