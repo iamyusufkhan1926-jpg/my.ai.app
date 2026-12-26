@@ -5,7 +5,6 @@ import requests
 import streamlit as st
 import extra_streamlit_components as stx
 from g4f.client import Client
-from g4f.Provider import RetryProvider, PollinationsAI, Blackbox, DDG, PizzaGPT
 
 # --- 1. SETTINGS & TIER CONFIGURATION ---
 APP_NAME = "Y.K.A.I."
@@ -208,9 +207,7 @@ if mode == "💬 Chat":
     st.caption(f"Current Plan: **{active_tier}** ({daily_hours_allowed} hours/day)")
 
     if "g4f_client" not in st.session_state:
-        st.session_state.g4f_client = Client(
-            provider=RetryProvider([PollinationsAI, Blackbox, DDG, PizzaGPT], shuffle=False)
-        )
+        st.session_state.g4f_client = Client(provider="PollinationsAI")
 
     if "messages" not in st.session_state:
         st.session_state.messages = []
@@ -232,7 +229,7 @@ if mode == "💬 Chat":
                     ] + st.session_state.messages[-10:]
 
                     response = st.session_state.g4f_client.chat.completions.create(
-                        model="gpt-4o-mini",
+                        model="openai",
                         messages=api_messages,
                     )
                     ai_reply = response.choices[0].message.content
@@ -245,3 +242,5 @@ if mode == "💬 Chat":
 # --- 7. MODE 2: 100% KEYLESS IMAGE GENERATOR ---
 else:
     st.title(f"🎨 {APP_NAME} — Image Studio")
+    st.caption("Describe an image and wait ~15 seconds for it to generate.")
+    if img_prompt := st.chat_input("Describe the image you want to create..."):
