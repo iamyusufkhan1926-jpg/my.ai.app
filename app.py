@@ -5,7 +5,6 @@ import requests
 import streamlit as st
 import extra_streamlit_components as stx
 from g4f.client import Client
-from g4f.client import Client
 from g4f.Provider import RetryProvider, PollinationsAI, Blackbox, DDG, PizzaGPT
 
 # --- 1. SETTINGS & TIER CONFIGURATION ---
@@ -201,11 +200,10 @@ if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
     st.caption(f"Current Plan: **{active_tier}** ({daily_hours_allowed} hours/day)")
 
-       if "g4f_client" not in st.session_state:
+    if "g4f_client" not in st.session_state:
         st.session_state.g4f_client = Client(
             provider=RetryProvider([PollinationsAI, Blackbox, DDG, PizzaGPT], shuffle=False)
         )
-
 
     if "messages" not in st.session_state:
         st.session_state.messages = []
@@ -247,20 +245,3 @@ else:
         with st.chat_message("user"):
             st.markdown(image_prompt)
         with st.chat_message("assistant"):
-            with st.spinner("Generating image..."):
-                try:
-                    encoded_prompt = urllib.parse.quote(image_prompt, safe="")
-                    base = "https://" + "image.pollinations.ai/prompt/"
-                    image_url = f"{base}{encoded_prompt}?width=768&height=768&nologo=true"
-                    response = requests.get(image_url, timeout=60)
-                    response.raise_for_status()
-                    st.image(response.content, caption=image_prompt)
-                    st.download_button(
-                        "Download Image",
-                        data=response.content,
-                        file_name="ykai_generated.png",
-                        mime="image/png",
-                    )
-                except Exception as e:
-                    st.error(f"An error occurred: {e}")
-
