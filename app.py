@@ -245,3 +245,17 @@ else:
             with st.spinner("Generating image..."):
                 try:
                     encoded_prompt = urllib.parse.quote(image_prompt, safe="")
+                    base = "https://" + "image.pollinations.ai/prompt/"
+                    image_url = f"{base}{encoded_prompt}?width=768&height=768&nologo=true"
+                    response = requests.get(image_url, timeout=60)
+                    response.raise_for_status()
+                    st.image(response.content, caption=image_prompt)
+                    st.download_button(
+                        "Download Image",
+                        data=response.content,
+                        file_name="ykai_generated.png",
+                        mime="image/png",
+                    )
+                except Exception as e:
+                    st.error(f"An error occurred: {e}")
+
