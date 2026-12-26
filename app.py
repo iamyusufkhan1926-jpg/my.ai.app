@@ -217,14 +217,15 @@ if mode == "💬 Chat":
                     response = requests.post(
                         "https://api.llm7.io/v1/chat/completions",
                         headers={"Authorization": "Bearer unused", "Content-Type": "application/json"},
-                        json={"model": "gpt-4o-mini", "messages": api_messages},
+                        json={"model": "default", "messages": api_messages},
                         timeout=60
                     )
-                    response.raise_for_status()
-                    ai_reply = response.json()["choices"][0]["message"]["content"]
-
-                    st.markdown(ai_reply)
-                    st.session_state.messages.append({"role": "assistant", "content": ai_reply})
+                    if not response.ok:
+                        st.error(f"API Error {response.status_code}: {response.text}")
+                    else:
+                        ai_reply = response.json()["choices"][0]["message"]["content"]
+                        st.markdown(ai_reply)
+                        st.session_state.messages.append({"role": "assistant", "content": ai_reply})
                 except Exception as e:
                     st.error(f"An error occurred: {e}")
 
