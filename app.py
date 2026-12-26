@@ -24,34 +24,9 @@ TIERS = {
 
 st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON)
 
-# --- 2. INITIALIZE COOKIE MANAGER ---
+# --- 2. INITIALIZE COOKIE MANAGER & HELPERS ---
 cookie_manager = stx.CookieManager()
 now = time.time()
-
-# --- 3. CHECK ACTIVE MONTHLY SUBSCRIPTION ---
-if "active_tier" not in st.session_state:
-    saved_tier = cookie_manager.get("ykai_tier")
-    saved_sub_start = cookie_manager.get("ykai_sub_start")
-
-    if saved_tier and saved_tier != "Free" and saved_sub_start:
-        days_elapsed = (now - float(saved_sub_start)) / 86400
-        if days_elapsed >= SUBSCRIPTION_DAYS:
-            st.session_state.active_tier = "Free"
-            st.session_state.sub_start = None
-        else:
-            st.session_state.active_tier = saved_tier
-            st.session_state.sub_start = float(saved_sub_start)
-    else:
-        st.session_state.active_tier = "Free"
-        st.session_state.sub_start = None
-
-active_tier = st.session_state.active_tier
-if active_tier != "Free" and st.session_state.sub_start:
-    days_left_in_month = max(1, int(SUBSCRIPTION_DAYS - ((now - st.session_state.sub_start) / 86400)))
-else:
-    days_left_in_month = 0
-
-daily_hours_allowed = TIERS[active_tier]["hours"]
 
 def get_secret_value(key_name):
     val = ""
@@ -82,6 +57,38 @@ def try_unlock_code(entered_code):
                 cookie_manager.set("ykai_sub_start", str(st.session_state.sub_start), key=f"sub_{tier_name}")
                 return tier_name
     return None
+
+def fetch_ai_image(prompt_text):
+    encoded = urllib.parse.quote(prompt_text, safe="")
+    url = "https://" + "image.pollinations.ai/prompt/" + encoded + "?width=768&height=768&nologo=true"
+    res = requests.get(url, timeout=60)
+    res.raise_for_status()
+    return res.content
+
+# --- 3. CHECK ACTIVE MONTHLY SUBSCRIPTION ---
+if "active_tier" not in st.session_state:
+    saved_tier = cookie_manager.get("ykai_tier")
+    saved_sub_start = cookie_manager.get("ykai_sub_start")
+
+    if saved_tier and saved_tier != "Free" and saved_sub_start:
+        days_elapsed = (now - float(saved_sub_start)) / 86400
+        if days_elapsed >= SUBSCRIPTION_DAYS:
+            st.session_state.active_tier = "Free"
+            st.session_state.sub_start = None
+        else:
+            st.session_state.active_tier = saved_tier
+            st.session_state.sub_start = float(saved_sub_start)
+    else:
+        st.session_state.active_tier = "Free"
+        st.session_state.sub_start = None
+
+active_tier = st.session_state.active_tier
+if active_tier != "Free" and st.session_state.sub_start:
+    days_left_in_month = max(1, int(SUBSCRIPTION_DAYS - ((now - st.session_state.sub_start) / 86400)))
+else:
+    days_left_in_month = 0
+
+daily_hours_allowed = TIERS[active_tier]["hours"]
 
 def render_upgrade_panel():
     st.subheader("💎 Upgrade Your Daily Limit (30-Day Plans)")
@@ -238,10 +245,3 @@ if mode == "💬 Chat":
 # --- 7. MODE 2: 100% KEYLESS IMAGE GENERATOR ---
 else:
     st.title(f"🎨 {APP_NAME} — Image Studio")
-    st.caption("Describe an image and wait ~15 seconds for it to generate.")
-    image_prompt = st.chat_input("Describe the image you want to create...")
-
-    if image_prompt:
-        with st.chat_message("user"):
-            st.markdown(image_prompt)
-        with st.chat_message("assistant"):
