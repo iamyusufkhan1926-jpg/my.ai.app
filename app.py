@@ -4,6 +4,7 @@ import urllib.parse
 import requests
 import streamlit as st
 import extra_streamlit_components as stx
+from g4f.client import Client
 
 # --- 1. SETTINGS & TIER CONFIGURATION ---
 APP_NAME = "Y.K.A.I."
@@ -26,7 +27,7 @@ st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON)
 cookie_manager = stx.CookieManager()
 now = time.time()
 
-# --- 3. CHECK ACTIVE MONTHLY SUBSCRIPTION (SESSION STATE + COOKIES) ---
+# --- 3. CHECK ACTIVE MONTHLY SUBSCRIPTION ---
 if "active_tier" not in st.session_state:
     saved_tier = cookie_manager.get("ykai_tier")
     saved_sub_start = cookie_manager.get("ykai_sub_start")
@@ -51,16 +52,19 @@ else:
 
 daily_hours_allowed = TIERS[active_tier]["hours"]
 
-# Helper to read codes safely from both st.secrets and os.environ
-def get_tier_codes(env_var):
-    raw = ""
+def get_secret_value(key_name):
+    val = ""
     try:
-        if env_var in st.secrets:
-            raw = str(st.secrets[env_var])
+        if key_name in st.secrets:
+            val = str(st.secrets[key_name])
     except Exception:
         pass
-    if not raw:
-        raw = os.environ.get(env_var, "")
+    if not val:
+        val = os.environ.get(key_name, "")
+    return val.strip()
+
+def get_tier_codes(env_var):
+    raw = get_secret_value(env_var)
     return [c.strip().upper() for c in raw.split(",") if c.strip()]
 
 def try_unlock_code(entered_code):
@@ -190,10 +194,13 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-# --- 6. MODE 1: FREE KEYLESS TEXT CHAT ---
+# --- 6. MODE 1: 100% KEYLESS TEXT CHAT (VIA G4F) ---
 if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
     st.caption(f"Current Plan: **{active_tier}** ({daily_hours_allowed} hours/day)")
+
+    if "g4f_client" not in st.session_state:
+        st.session_state.g4f_client = Client()
 
     if "messages" not in st.session_state:
         st.session_state.messages = []
@@ -214,22 +221,18 @@ if mode == "💬 Chat":
                         {"role": "system", "content": "You are Y.K.A.I., a helpful, concise, and friendly AI assistant."}
                     ] + st.session_state.messages[-10:]
 
-                    response = requests.post(
-                        "https://api.llm7.io/v1/chat/completions",
-                        headers={"Authorization": "Bearer unused", "Content-Type": "application/json"},
-                        json={"model": "default", "messages": api_messages},
-                        timeout=60
+                    response = st.session_state.g4f_client.chat.completions.create(
+                        model="gpt-4o-mini",
+                        messages=api_messages,
                     )
-                    if not response.ok:
-                        st.error(f"API Error {response.status_code}: {response.text}")
-                    else:
-                        ai_reply = response.json()["choices"][0]["message"]["content"]
-                        st.markdown(ai_reply)
-                        st.session_state.messages.append({"role": "assistant", "content": ai_reply})
+                    ai_reply = response.choices[0].message.content
+
+                    st.markdown(ai_reply)
+                    st.session_state.messages.append({"role": "assistant", "content": ai_reply})
                 except Exception as e:
                     st.error(f"An error occurred: {e}")
 
-# --- 7. MODE 2: IMAGE GENERATOR ---
+# --- 7. MODE 2: 100% KEYLESS IMAGE GENERATOR ---
 else:
     st.title(f"🎨 {APP_NAME} — Image Studio")
     st.caption("Describe an image and wait ~15 seconds for it to generate.")
@@ -242,10 +245,3 @@ else:
             with st.spinner("Generating image..."):
                 try:
                     encoded_prompt = urllib.parse.quote(image_prompt, safe="")
-                    image_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=768&height=768&nologo=true"
-                    response = requests.get(image_url, timeout=60)
-                    response.raise_for_status()
-                    st.image(response.content, caption=image_prompt)
-                    st.download_button("Download Image", data=response.content, file_name="ykai_generated.png", mime="image/png")
-                except Exception as e:
-                    st.error(f"An error occurred: {e}")
