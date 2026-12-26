@@ -148,12 +148,13 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-# --- 5. CHAT & IMAGE MODES ---
+# --- 5. CHAT & PRO IMAGE MODES ---
+if "g4f_client" not in st.session_state:
+    st.session_state.g4f_client = Client()
+
 if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
     st.caption(f"Current Plan: **{active_tier}** ({daily_hours} hours/day)")
-    if "g4f_client" not in st.session_state:
-        st.session_state.g4f_client = Client()
     if "messages" not in st.session_state:
         st.session_state.messages = []
 
@@ -174,17 +175,34 @@ if mode == "💬 Chat":
                 except Exception as e:
                     st.error(f"An error occurred: {e}")
 else:
-    st.title(f"🎨 {APP_NAME} — Image Studio")
-    st.caption("Describe an image and wait ~15 seconds for it to generate.")
+    st.title(f"🎨 {APP_NAME} — Pro Image Studio (Flux HD)")
+    col_a, col_b = st.columns([2, 1])
+    with col_a:
+        style = st.selectbox("Visual Style:", ["Photorealistic (8K)", "Cinematic Movie Still", "3D Render / Pixar", "Anime / Illustration", "Minimalist Logo"])
+    with col_b:
+        enhance = st.checkbox("✨ Gemini-Style Prompt Boost", value=True)
+
     if img_prompt := st.chat_input("Describe the image you want to create..."):
         st.chat_message("user").markdown(img_prompt)
         with st.chat_message("assistant"):
-            with st.spinner("Generating image..."):
+            with st.spinner("Enhancing prompt & rendering 1024x1024 HD image..."):
                 try:
-                    encoded = urllib.parse.quote(img_prompt, safe="")
-                    res = requests.get("https://" + "image.pollinations.ai/prompt/" + encoded + "?width=768&height=768&nologo=true", timeout=60)
+                    final_prompt = f"{img_prompt}, {style}, ultra detailed, sharp focus, masterpiece"
+                    if enhance:
+                        try:
+                            boost = st.session_state.g4f_client.chat.completions.create(
+                                model="",
+                                messages=[{"role": "user", "content": f"Rewrite this image idea into a vivid, detailed 1-sentence visual prompt in English (no quotes): {img_prompt} ({style})"}]
+                            )
+                            final_prompt = boost.choices[0].message.content.strip()
+                        except Exception:
+                            pass
+
+                    encoded = urllib.parse.quote(final_prompt, safe="")
+                    url = "https://" + "image.pollinations.ai/prompt/" + encoded + "?model=flux&width=1024&height=1024&enhance=true&nologo=true"
+                    res = requests.get(url, timeout=90)
                     res.raise_for_status()
-                    st.image(res.content, caption=img_prompt)
-                    st.download_button("Download Image", data=res.content, file_name="ykai.png", mime="image/png")
+                    st.image(res.content, caption=final_prompt)
+                    st.download_button("Download HD Image", data=res.content, file_name="ykai_hd.png", mime="image/png")
                 except Exception as e:
                     st.error(f"An error occurred: {e}")
