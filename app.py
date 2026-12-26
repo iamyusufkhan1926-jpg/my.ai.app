@@ -153,7 +153,7 @@ if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
     st.caption(f"Current Plan: **{active_tier}** ({daily_hours} hours/day)")
     if "g4f_client" not in st.session_state:
-        st.session_state.g4f_client = Client(provider="PollinationsAI")
+        st.session_state.g4f_client = Client()
     if "messages" not in st.session_state:
         st.session_state.messages = []
 
@@ -167,7 +167,7 @@ if mode == "💬 Chat":
             with st.spinner("Thinking..."):
                 try:
                     msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful AI assistant."}] + st.session_state.messages[-10:]
-                    res = st.session_state.g4f_client.chat.completions.create(model="openai", messages=msgs)
+                    res = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs)
                     reply = res.choices[0].message.content
                     st.markdown(reply)
                     st.session_state.messages.append({"role": "assistant", "content": reply})
