@@ -5,6 +5,8 @@ import requests
 import streamlit as st
 import extra_streamlit_components as stx
 from g4f.client import Client
+from g4f.client import Client
+from g4f.Provider import RetryProvider, PollinationsAI, Blackbox, DDG, PizzaGPT
 
 # --- 1. SETTINGS & TIER CONFIGURATION ---
 APP_NAME = "Y.K.A.I."
@@ -199,8 +201,11 @@ if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
     st.caption(f"Current Plan: **{active_tier}** ({daily_hours_allowed} hours/day)")
 
-    if "g4f_client" not in st.session_state:
-        st.session_state.g4f_client = Client()
+       if "g4f_client" not in st.session_state:
+        st.session_state.g4f_client = Client(
+            provider=RetryProvider([PollinationsAI, Blackbox, DDG, PizzaGPT], shuffle=False)
+        )
+
 
     if "messages" not in st.session_state:
         st.session_state.messages = []
