@@ -36,6 +36,21 @@ def try_unlock_code(entered_code):
             return tier_name
     return None
 
+def generate_image_bytes(client, prompt_text):
+    for m_name in ["flux-pro", "dall-e-3", "flux"]:
+        try:
+            res = client.images.generate(model=m_name, prompt=prompt_text, response_format="b64_json")
+            item = res.data[0]
+            if getattr(item, "b64_json", None):
+                return base64.b64decode(item.b64_json)
+            if getattr(item, "url", None):
+                r = requests.get(item.url, timeout=60)
+                if r.status_code == 200:
+                    return r.content
+        except Exception:
+            continue
+    return None
+
 def render_upgrade_panel():
     st.subheader("💎 Upgrade Your Daily Limit (30-Day Plans)")
     selected_plan = st.radio("Select a monthly plan:", [
@@ -193,15 +208,5 @@ else:
                         if b_text:
                             final_prompt = b_text
 
-                    img_bytes = None
-                    for m_name in ["flux-pro", "dall-e-3", "flux"]:
-                        try:
-                            res = st.session_state.g4f_client.images.generate(model=m_name, prompt=final_prompt, response_format="b64_json")
-                            item = res.data[0]
-                            img_bytes = base64.b64decode(item.b64_json) if getattr(item, "b64_json", None) else requests.get(item.url, timeout=60).content
-                            if img_bytes:
-                                break
-                        except Exception:
-                            continue
-
+                    img_bytes = generate_image_bytes(st.session_state.g4f_client, final_prompt)
                     if not img_bytes:
