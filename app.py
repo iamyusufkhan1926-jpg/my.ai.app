@@ -6,7 +6,7 @@ import streamlit as st
 import extra_streamlit_components as stx
 from g4f.client import Client
 
-# --- 1. SETTINGS & TIERS (CODES DIRECTLY IN PYTHON) ---
+# --- 1. SETTINGS & TIERS (CODES IN PYTHON) ---
 APP_NAME, APP_ICON = "Y.K.A.I.", "⚡"
 COOLDOWN_HOURS, SUBSCRIPTION_DAYS = 24, 30
 
@@ -25,10 +25,8 @@ now = time.time()
 # --- 2. HELPER FUNCTIONS ---
 def try_unlock_code(entered_code):
     code = entered_code.strip().upper()
-    if not code:
-        return None
     for tier_name, info in TIERS.items():
-        if code in info["codes"]:
+        if code and code in info["codes"]:
             st.session_state.active_tier = tier_name
             st.session_state.sub_start = time.time()
             cookie_manager.set("ykai_tier", tier_name, key=f"set_{tier_name}")
@@ -36,20 +34,40 @@ def try_unlock_code(entered_code):
             return tier_name
     return None
 
-def generate_image_bytes(client, prompt_text):
+def render_image_result(client, raw_prompt, style, boost):
+    final_prompt = f"{raw_prompt}, {style} style, sharp focus, high detail"
+    if boost:
+        b_res = client.chat.completions.create(
+            model="",
+            messages=[
+                {"role": "system", "content": "Expand safe, family-friendly image ideas into 1 vivid visual sentence. If unsafe, reply REFUSED."},
+                {"role": "user", "content": final_prompt}
+            ]
+        )
+        b_text = b_res.choices[0].message.content.strip()
+        if "REFUSED" in b_text or "cannot" in b_text.lower() or "can't" in b_text.lower():
+            st.warning("Please enter a safe, appropriate description.")
+            return
+        if b_text:
+            final_prompt = b_text
+
+    img_bytes = None
     for m_name in ["flux-pro", "dall-e-3", "flux"]:
         try:
-            res = client.images.generate(model=m_name, prompt=prompt_text, response_format="b64_json")
+            res = client.images.generate(model=m_name, prompt=final_prompt, response_format="b64_json")
             item = res.data[0]
-            if getattr(item, "b64_json", None):
-                return base64.b64decode(item.b64_json)
-            if getattr(item, "url", None):
-                r = requests.get(item.url, timeout=60)
-                if r.status_code == 200:
-                    return r.content
+            img_bytes = base64.b64decode(item.b64_json) if getattr(item, "b64_json", None) else requests.get(item.url, timeout=60).content
+            if img_bytes:
+                break
         except Exception:
             continue
-    return None
+
+    if not img_bytes:
+        st.error("Free image servers are busy right now. Please try again in a few seconds.")
+        return
+
+    st.image(img_bytes, caption=final_prompt)
+    st.download_button("Download Image", data=img_bytes, file_name="ykai_art.png", mime="image/png")
 
 def render_upgrade_panel():
     st.subheader("💎 Upgrade Your Daily Limit (30-Day Plans)")
@@ -59,14 +77,12 @@ def render_upgrade_panel():
         "Pro — ₹1000/month (18 hours/day)",
         "Pro Max — ₹1500/month (24 hours/day)",
     ])
-    plan_key = selected_plan.split(" — ")[0]
-    plan_info = TIERS[plan_key]
-
+    plan_info = TIERS[selected_plan.split(" — ")[0]]
     col1, col2 = st.columns(2)
     with col1:
-        st.markdown(f"**Scan to Pay Exact Amount: {plan_info['price']}**")
+        st.markdown(f"**Scan Exact Amount: {plan_info['price']}**")
         if os.path.exists(plan_info["qr"]):
-            st.image(plan_info["qr"], caption=f"{plan_key} — {plan_info['price']} / month", width=220)
+            st.image(plan_info["qr"], caption=f"{plan_info['price']} / month", width=220)
         else:
             st.error(f"Missing `{plan_info['qr']}` in GitHub!")
     with col2:
@@ -85,11 +101,9 @@ if "active_tier" not in st.session_state:
     saved_tier = cookie_manager.get("ykai_tier")
     saved_sub = cookie_manager.get("ykai_sub_start")
     if saved_tier and saved_tier != "Free" and saved_sub and ((now - float(saved_sub)) / 86400) < SUBSCRIPTION_DAYS:
-        st.session_state.active_tier = saved_tier
-        st.session_state.sub_start = float(saved_sub)
+        st.session_state.active_tier, st.session_state.sub_start = saved_tier, float(saved_sub)
     else:
-        st.session_state.active_tier = "Free"
-        st.session_state.sub_start = None
+        st.session_state.active_tier, st.session_state.sub_start = "Free", None
 
 active_tier = st.session_state.active_tier
 days_left = max(1, int(SUBSCRIPTION_DAYS - ((now - st.session_state.sub_start) / 86400))) if active_tier != "Free" and st.session_state.sub_start else 0
@@ -104,14 +118,13 @@ if daily_hours < 24:
 
     elapsed = now - st.session_state.trial_start
     if elapsed >= COOLDOWN_HOURS * 3600:
-        st.session_state.trial_start = now
-        elapsed = 0
+        st.session_state.trial_start, elapsed = now, 0
         cookie_manager.set("ykai_trial_start", str(now), key="reset_day")
 
     if elapsed >= daily_hours * 3600:
         secs_left = int((COOLDOWN_HOURS * 3600) - elapsed)
         st.title(f"⏳ {APP_NAME} — Daily Limit Reached ({active_tier} Plan)")
-        st.warning(f"Daily **{daily_hours}h** limit reached. Next session opens in **{secs_left // 3600}h {(secs_left % 3600) // 60}m**, or upgrade below:")
+        st.warning(f"Daily **{daily_hours}h** limit reached. Resets in **{secs_left // 3600}h {(secs_left % 3600) // 60}m**, or upgrade below:")
         render_upgrade_panel()
         st.stop()
     mins_remaining = int(((daily_hours * 3600) - elapsed) // 60)
@@ -153,7 +166,7 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-# --- 5. CHAT & MULTI-MODEL IMAGE STUDIO ---
+# --- 5. CHAT & IMAGE STUDIO ---
 if "g4f_client" not in st.session_state:
     st.session_state.g4f_client = Client()
 
@@ -162,10 +175,8 @@ if mode == "💬 Chat":
     st.caption(f"Plan: **{active_tier}** ({daily_hours}h/day) • Ready to help")
     if "messages" not in st.session_state:
         st.session_state.messages = []
-
     for msg in st.session_state.messages:
         st.chat_message(msg["role"]).markdown(msg["content"])
-
     if prompt := st.chat_input("Ask Y.K.A.I. anything..."):
         st.session_state.messages.append({"role": "user", "content": prompt})
         st.chat_message("user").markdown(prompt)
@@ -186,27 +197,11 @@ else:
         style = st.selectbox("Style Preset:", ["Photorealistic", "Cinematic", "3D Render", "Anime", "Minimalist Logo"])
     with col2:
         boost = st.checkbox("✨ Auto-Enhance", value=False)
-
     if img_prompt := st.chat_input("Describe a safe image to create..."):
         st.chat_message("user").markdown(img_prompt)
         with st.chat_message("assistant"):
             with st.spinner("Rendering image..."):
                 try:
-                    final_prompt = f"{img_prompt}, {style} style, sharp focus, high detail"
-                    if boost:
-                        b_res = st.session_state.g4f_client.chat.completions.create(
-                            model="",
-                            messages=[
-                                {"role": "system", "content": "Expand safe, family-friendly image ideas into 1 vivid visual sentence. If unsafe, reply REFUSED."},
-                                {"role": "user", "content": final_prompt}
-                            ]
-                        )
-                        b_text = b_res.choices[0].message.content.strip()
-                        if "REFUSED" in b_text or "cannot" in b_text.lower() or "can't" in b_text.lower():
-                            st.warning("Please enter a safe, appropriate description.")
-                            st.stop()
-                        if b_text:
-                            final_prompt = b_text
-
-                    img_bytes = generate_image_bytes(st.session_state.g4f_client, final_prompt)
-                    if not img_bytes:
+                    render_image_result(st.session_state.g4f_client, img_prompt, style, boost)
+                except Exception as e:
+                    st.error(f"Notice: {e}")
