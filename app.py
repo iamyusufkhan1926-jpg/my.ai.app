@@ -3,7 +3,7 @@ import time
 import base64
 import requests
 import streamlit as st
-import extra_streamlit_components as stx
+import streamlit.components.v1 as components
 from g4f.client import Client
 
 # --- 1. SETTINGS & TIERS (CODES IN PYTHON) ---
@@ -19,55 +19,69 @@ TIERS = {
 }
 
 st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON, layout="centered")
-cookie_manager = stx.CookieManager()
+
+# --- 2. READ BROWSER LOCALSTORAGE VIA URL SYNC (REFRESH-PROOF) ---
+# On initial page load, sync persistent browser localStorage into query params so refresh never resets timers
+if "synced" not in st.query_params:
+    components.html("""
+    <script>
+    const params = new URLSearchParams(window.parent.location.search);
+    const used = localStorage.getItem('ykai_used_sec') || '0';
+    const lockUntil = localStorage.getItem('ykai_lock_until') || '0';
+    const tier = localStorage.getItem('ykai_tier') || 'Free';
+    const subStart = localStorage.getItem('ykai_sub_start') || '0';
+    params.set('synced', '1');
+    params.set('used', used);
+    params.set('lock', lockUntil);
+    params.set('tier', tier);
+    params.set('sub', subStart);
+    window.parent.history.replaceState({}, '', '?' + params.toString());
+    window.parent.location.reload();
+    </script>
+    """, height=0)
+    st.stop()
+
 now = time.time()
 
-# --- 2. HELPER FUNCTIONS ---
+# --- 3. RESTORE SUBSCRIPTION & USAGE FROM SYNCED STORAGE ---
+if "active_tier" not in st.session_state:
+    q_tier = st.query_params.get("tier", "Free")
+    q_sub = float(st.query_params.get("sub", "0") or 0)
+    if q_tier in TIERS and q_tier != "Free" and q_sub > 0 and ((now - q_sub) / 86400) < SUBSCRIPTION_DAYS:
+        st.session_state.active_tier = q_tier
+        st.session_state.sub_start = q_sub
+    else:
+        st.session_state.active_tier = "Free"
+        st.session_state.sub_start = 0
+
+if "used_sec" not in st.session_state:
+    st.session_state.used_sec = float(st.query_params.get("used", "0") or 0)
+if "lock_until" not in st.session_state:
+    st.session_state.lock_until = float(st.query_params.get("lock", "0") or 0)
+
+def sync_to_browser():
+    t = st.session_state.active_tier
+    s = st.session_state.sub_start
+    u = st.session_state.used_sec
+    l = st.session_state.lock_until
+    components.html(f"""
+    <script>
+    localStorage.setItem('ykai_tier', '{t}');
+    localStorage.setItem('ykai_sub_start', '{s}');
+    localStorage.setItem('ykai_used_sec', '{u}');
+    localStorage.setItem('ykai_lock_until', '{l}');
+    </script>
+    """, height=0)
+
 def try_unlock_code(entered_code):
     code = entered_code.strip().upper()
     for tier_name, info in TIERS.items():
         if code and code in info["codes"]:
             st.session_state.active_tier = tier_name
             st.session_state.sub_start = time.time()
-            cookie_manager.set("ykai_tier", tier_name, key=f"set_{tier_name}")
-            cookie_manager.set("ykai_sub_start", str(st.session_state.sub_start), key=f"sub_{tier_name}")
+            st.session_state.lock_until = 0
             return tier_name
     return None
-
-def render_image_result(client, raw_prompt, style, boost):
-    final_prompt = f"{raw_prompt}, {style} style, sharp focus, high detail"
-    if boost:
-        b_res = client.chat.completions.create(
-            model="",
-            messages=[
-                {"role": "system", "content": "Expand safe, family-friendly image ideas into 1 vivid visual sentence. If unsafe, reply REFUSED."},
-                {"role": "user", "content": final_prompt}
-            ]
-        )
-        b_text = b_res.choices[0].message.content.strip()
-        if "REFUSED" in b_text or "cannot" in b_text.lower() or "can't" in b_text.lower():
-            st.warning("Please enter a safe, appropriate description.")
-            return
-        if b_text:
-            final_prompt = b_text
-
-    img_bytes = None
-    for m_name in ["flux-pro", "dall-e-3", "flux"]:
-        try:
-            res = client.images.generate(model=m_name, prompt=final_prompt, response_format="b64_json")
-            item = res.data[0]
-            img_bytes = base64.b64decode(item.b64_json) if getattr(item, "b64_json", None) else requests.get(item.url, timeout=60).content
-            if img_bytes:
-                break
-        except Exception:
-            continue
-
-    if not img_bytes:
-        st.error("Free image servers are busy right now. Please try again in a few seconds.")
-        return
-
-    st.image(img_bytes, caption=final_prompt)
-    st.download_button("Download Image", data=img_bytes, file_name="ykai_art.png", mime="image/png")
 
 def render_upgrade_panel():
     st.subheader("💎 Upgrade Your Daily Limit (30-Day Plans)")
@@ -90,57 +104,81 @@ def render_upgrade_panel():
         user_code = st.text_input("Activation Code", type="password", placeholder="e.g. PRO-301", key="main_code")
         if st.button("🔓 Activate Monthly Plan", use_container_width=True):
             if unlocked := try_unlock_code(user_code):
+                sync_to_browser()
                 st.success(f"🎉 {unlocked} Plan activated for 30 days!")
                 time.sleep(0.8)
                 st.rerun()
             else:
                 st.error("Invalid activation code.")
 
-# --- 3. SUBSCRIPTION & DAILY TIMER CHECK ---
-if "active_tier" not in st.session_state:
-    saved_tier = cookie_manager.get("ykai_tier")
-    saved_sub = cookie_manager.get("ykai_sub_start")
-    if saved_tier and saved_tier != "Free" and saved_sub and ((now - float(saved_sub)) / 86400) < SUBSCRIPTION_DAYS:
-        st.session_state.active_tier, st.session_state.sub_start = saved_tier, float(saved_sub)
-    else:
-        st.session_state.active_tier, st.session_state.sub_start = "Free", None
-
+# --- 4. ENFORCE PAUSE/RESUME ACTIVE TIMER & 24H COOLDOWN ---
 active_tier = st.session_state.active_tier
 days_left = max(1, int(SUBSCRIPTION_DAYS - ((now - st.session_state.sub_start) / 86400))) if active_tier != "Free" and st.session_state.sub_start else 0
-daily_hours = TIERS[active_tier]["hours"]
+daily_limit_sec = TIERS[active_tier]["hours"] * 3600
 
-if daily_hours < 24:
-    if "trial_start" not in st.session_state:
-        cookie_trial = cookie_manager.get("ykai_trial_start")
-        st.session_state.trial_start = float(cookie_trial) if cookie_trial else now
-        if not cookie_trial:
-            cookie_manager.set("ykai_trial_start", str(now), key="start_day")
-
-    elapsed = now - st.session_state.trial_start
-    if elapsed >= COOLDOWN_HOURS * 3600:
-        st.session_state.trial_start, elapsed = now, 0
-        cookie_manager.set("ykai_trial_start", str(now), key="reset_day")
-
-    if elapsed >= daily_hours * 3600:
-        secs_left = int((COOLDOWN_HOURS * 3600) - elapsed)
+if TIERS[active_tier]["hours"] < 24:
+    # Check if currently in a 24-hour lockout
+    if st.session_state.lock_until > now:
+        secs_left = int(st.session_state.lock_until - now)
         st.title(f"⏳ {APP_NAME} — Daily Limit Reached ({active_tier} Plan)")
-        st.warning(f"Daily **{daily_hours}h** limit reached. Resets in **{secs_left // 3600}h {(secs_left % 3600) // 60}m**, or upgrade below:")
+        st.warning(f"You used all **{TIERS[active_tier]['hours']} hours**. Next session unlocks in **{secs_left // 3600}h {(secs_left % 3600) // 60}m**, or upgrade below:")
         render_upgrade_panel()
         st.stop()
-    mins_remaining = int(((daily_hours * 3600) - elapsed) // 60)
-else:
-    mins_remaining = None
+    elif st.session_state.lock_until > 0 and now >= st.session_state.lock_until:
+        # 24h cooldown finished -> reset active usage counter to 0
+        st.session_state.used_sec = 0
+        st.session_state.lock_until = 0
+        sync_to_browser()
 
-# --- 4. SIDEBAR ---
+    # Check if active usage just hit the daily limit
+    if st.session_state.used_sec >= daily_limit_sec:
+        st.session_state.lock_until = now + (COOLDOWN_HOURS * 3600)
+        sync_to_browser()
+        st.rerun()
+
+    remaining_sec = max(0, int(daily_limit_sec - st.session_state.used_sec))
+else:
+    remaining_sec = None
+
+# --- 5. SIDEBAR & LIVE ACTIVE-ONLY COUNTDOWN ---
 with st.sidebar:
     st.title(f"{APP_ICON} {APP_NAME}")
     if active_tier == "Pro Max":
         st.success(f"👑 **Pro Max** (24h Unlimited)\n\nValid for **{days_left} days**")
-    elif active_tier != "Free":
-        st.success(f"💎 **{active_tier}** ({daily_hours}h/day)\n\nValid for **{days_left} days**")
-        st.info(f"⏳ Today: **{mins_remaining // 60}h {mins_remaining % 60}m** left")
     else:
-        st.info(f"🆓 **Free Plan** (4h/day)\n\n⏳ Today: **{mins_remaining // 60}h {mins_remaining % 60}m** left")
+        badge = f"💎 **{active_tier}**" if active_tier != "Free" else "🆓 **Free Plan**"
+        sub_note = f"\n\nValid for **{days_left} days**" if active_tier != "Free" else ""
+        st.info(f"{badge} ({TIERS[active_tier]['hours']}h active/day){sub_note}")
+        # Live JS countdown that ONLY ticks while the tab is open & pauses automatically when closed
+        components.html(f"""
+        <div id="timer-box" style="font-family:sans-serif;background:#1A1F2C;color:#00E5FF;padding:10px;border-radius:8px;text-align:center;font-weight:bold;font-size:15px;">
+            ⏳ Loading timer...
+        </div>
+        <script>
+        let used = parseFloat(localStorage.getItem('ykai_used_sec') || '{st.session_state.used_sec}');
+        const limit = {daily_limit_sec};
+        const box = document.getElementById('timer-box');
+        function updateUI() {{
+            let rem = Math.max(0, Math.floor(limit - used));
+            let h = Math.floor(rem / 3600);
+            let m = Math.floor((rem % 3600) / 60);
+            let s = rem % 60;
+            box.innerText = `⏳ Active Time Left: ${{h}}h ${{m}}m ${{s}}s`;
+            if (rem <= 0) {{
+                localStorage.setItem('ykai_lock_until', String(Math.floor(Date.now()/1000) + {COOLDOWN_HOURS * 3600}));
+                window.parent.location.reload();
+            }}
+        }}
+        updateUI();
+        setInterval(() => {{
+            if (!document.hidden) {{
+                used += 1;
+                localStorage.setItem('ykai_used_sec', String(used));
+                updateUI();
+            }}
+        }}, 1000);
+        </script>
+        """, height=52)
 
     if active_tier != "Pro Max":
         with st.expander("🚀 Upgrade Daily Hours (QR)", expanded=True):
@@ -154,6 +192,7 @@ with st.sidebar:
             side_code = st.text_input("Enter Activation Code", type="password", key="side_code")
             if st.button("🔓 Activate", key="side_act", use_container_width=True):
                 if unlocked := try_unlock_code(side_code):
+                    sync_to_browser()
                     st.success(f"🎉 {unlocked} Plan activated!")
                     time.sleep(0.8)
                     st.rerun()
@@ -166,13 +205,13 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-# --- 5. CHAT & IMAGE STUDIO ---
+# --- 6. CHAT & IMAGE STUDIO ---
 if "g4f_client" not in st.session_state:
     st.session_state.g4f_client = Client()
 
 if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
-    st.caption(f"Plan: **{active_tier}** ({daily_hours}h/day) • Ready to help")
+    st.caption(f"Plan: **{active_tier}** • Timer pauses automatically when you close the app")
     if "messages" not in st.session_state:
         st.session_state.messages = []
     for msg in st.session_state.messages:
@@ -183,25 +222,3 @@ if mode == "💬 Chat":
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
                 try:
-                    msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful, sharp, and concise AI assistant."}] + st.session_state.messages[-10:]
-                    res = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs)
-                    reply = res.choices[0].message.content
-                    st.markdown(reply)
-                    st.session_state.messages.append({"role": "assistant", "content": reply})
-                except Exception as e:
-                    st.error(f"Free server is busy right now—please try sending again: {e}")
-else:
-    st.title(f"🎨 {APP_NAME} — Image Studio")
-    col1, col2 = st.columns([2, 1])
-    with col1:
-        style = st.selectbox("Style Preset:", ["Photorealistic", "Cinematic", "3D Render", "Anime", "Minimalist Logo"])
-    with col2:
-        boost = st.checkbox("✨ Auto-Enhance", value=False)
-    if img_prompt := st.chat_input("Describe a safe image to create..."):
-        st.chat_message("user").markdown(img_prompt)
-        with st.chat_message("assistant"):
-            with st.spinner("Rendering image..."):
-                try:
-                    render_image_result(st.session_state.g4f_client, img_prompt, style, boost)
-                except Exception as e:
-                    st.error(f"Notice: {e}")
