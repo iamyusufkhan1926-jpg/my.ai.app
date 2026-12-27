@@ -20,22 +20,17 @@ TIERS = {
 
 st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON, layout="centered")
 
-# --- 2. READ BROWSER LOCALSTORAGE VIA URL SYNC (REFRESH-PROOF) ---
-# On initial page load, sync persistent browser localStorage into query params so refresh never resets timers
+# --- 2. SYNC BROWSER LOCALSTORAGE (REFRESH-PROOF) ---
 if "synced" not in st.query_params:
     components.html("""
     <script>
-    const params = new URLSearchParams(window.parent.location.search);
-    const used = localStorage.getItem('ykai_used_sec') || '0';
-    const lockUntil = localStorage.getItem('ykai_lock_until') || '0';
-    const tier = localStorage.getItem('ykai_tier') || 'Free';
-    const subStart = localStorage.getItem('ykai_sub_start') || '0';
-    params.set('synced', '1');
-    params.set('used', used);
-    params.set('lock', lockUntil);
-    params.set('tier', tier);
-    params.set('sub', subStart);
-    window.parent.history.replaceState({}, '', '?' + params.toString());
+    const p = new URLSearchParams(window.parent.location.search);
+    p.set('synced', '1');
+    p.set('used', localStorage.getItem('ykai_used_sec') || '0');
+    p.set('lock', localStorage.getItem('ykai_lock_until') || '0');
+    p.set('tier', localStorage.getItem('ykai_tier') || 'Free');
+    p.set('sub', localStorage.getItem('ykai_sub_start') || '0');
+    window.parent.history.replaceState({}, '', '?' + p.toString());
     window.parent.location.reload();
     </script>
     """, height=0)
@@ -43,16 +38,14 @@ if "synced" not in st.query_params:
 
 now = time.time()
 
-# --- 3. RESTORE SUBSCRIPTION & USAGE FROM SYNCED STORAGE ---
+# --- 3. RESTORE STATE & HELPERS ---
 if "active_tier" not in st.session_state:
-    q_tier = st.query_params.get("tier", "Free")
-    q_sub = float(st.query_params.get("sub", "0") or 0)
-    if q_tier in TIERS and q_tier != "Free" and q_sub > 0 and ((now - q_sub) / 86400) < SUBSCRIPTION_DAYS:
-        st.session_state.active_tier = q_tier
-        st.session_state.sub_start = q_sub
+    qt = st.query_params.get("tier", "Free")
+    qs = float(st.query_params.get("sub", "0") or 0)
+    if qt in TIERS and qt != "Free" and qs > 0 and ((now - qs) / 86400) < SUBSCRIPTION_DAYS:
+        st.session_state.active_tier, st.session_state.sub_start = qt, qs
     else:
-        st.session_state.active_tier = "Free"
-        st.session_state.sub_start = 0
+        st.session_state.active_tier, st.session_state.sub_start = "Free", 0
 
 if "used_sec" not in st.session_state:
     st.session_state.used_sec = float(st.query_params.get("used", "0") or 0)
@@ -60,50 +53,70 @@ if "lock_until" not in st.session_state:
     st.session_state.lock_until = float(st.query_params.get("lock", "0") or 0)
 
 def sync_to_browser():
-    t = st.session_state.active_tier
-    s = st.session_state.sub_start
-    u = st.session_state.used_sec
-    l = st.session_state.lock_until
     components.html(f"""
     <script>
-    localStorage.setItem('ykai_tier', '{t}');
-    localStorage.setItem('ykai_sub_start', '{s}');
-    localStorage.setItem('ykai_used_sec', '{u}');
-    localStorage.setItem('ykai_lock_until', '{l}');
+    localStorage.setItem('ykai_tier', '{st.session_state.active_tier}');
+    localStorage.setItem('ykai_sub_start', '{st.session_state.sub_start}');
+    localStorage.setItem('ykai_used_sec', '{st.session_state.used_sec}');
+    localStorage.setItem('ykai_lock_until', '{st.session_state.lock_until}');
     </script>
     """, height=0)
 
-def try_unlock_code(entered_code):
-    code = entered_code.strip().upper()
-    for tier_name, info in TIERS.items():
+def try_unlock_code(entered):
+    code = entered.strip().upper()
+    for t_name, info in TIERS.items():
         if code and code in info["codes"]:
-            st.session_state.active_tier = tier_name
-            st.session_state.sub_start = time.time()
-            st.session_state.lock_until = 0
-            return tier_name
+            st.session_state.active_tier, st.session_state.sub_start, st.session_state.lock_until = t_name, time.time(), 0
+            return t_name
     return None
+
+def generate_image(client, raw_prompt, style, boost):
+    final_prompt = f"{raw_prompt}, {style} style, sharp focus, high detail"
+    if boost:
+        b = client.chat.completions.create(model="", messages=[
+            {"role": "system", "content": "Expand safe, family-friendly image ideas into 1 vivid visual sentence. If unsafe, reply REFUSED."},
+            {"role": "user", "content": final_prompt}
+        ]).choices[0].message.content.strip()
+        if "REFUSED" in b or "cannot" in b.lower() or "can't" in b.lower():
+            st.warning("Please enter a safe, appropriate description.")
+            return
+        if b:
+            final_prompt = b
+
+    for m_name in ["flux-pro", "dall-e-3", "flux"]:
+        try:
+            res = client.images.generate(model=m_name, prompt=final_prompt, response_format="b64_json")
+            item = res.data[0]
+            img = base64.b64decode(item.b64_json) if getattr(item, "b64_json", None) else requests.get(item.url, timeout=60).content
+            if img:
+                st.image(img, caption=final_prompt)
+                st.download_button("Download Image", data=img, file_name="ykai_art.png", mime="image/png")
+                return
+        except Exception:
+            continue
+    st.error("Free image servers are busy right now. Please try again in a few seconds.")
 
 def render_upgrade_panel():
     st.subheader("💎 Upgrade Your Daily Limit (30-Day Plans)")
-    selected_plan = st.radio("Select a monthly plan:", [
+    sel = st.radio("Select a monthly plan:", [
         "Lite — ₹100/month (10 hours/day)",
         "Amateur — ₹500/month (15 hours/day)",
         "Pro — ₹1000/month (18 hours/day)",
         "Pro Max — ₹1500/month (24 hours/day)",
     ])
-    plan_info = TIERS[selected_plan.split(" — ")[0]]
-    col1, col2 = st.columns(2)
-    with col1:
-        st.markdown(f"**Scan Exact Amount: {plan_info['price']}**")
-        if os.path.exists(plan_info["qr"]):
-            st.image(plan_info["qr"], caption=f"{plan_info['price']} / month", width=220)
+    info = TIERS[sel.split(" — ")[0]]
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown(f"**Scan Exact Amount: {info['price']}**")
+        if os.path.exists(info["qr"]):
+            st.image(info["qr"], caption=f"{info['price']} / month", width=220)
         else:
-            st.error(f"Missing `{plan_info['qr']}` in GitHub!")
-    with col2:
+            st.error(f"Missing `{info['qr']}` in GitHub!")
+    with c2:
         st.markdown("**Enter Your Activation Code**")
-        user_code = st.text_input("Activation Code", type="password", placeholder="e.g. PRO-301", key="main_code")
+        uc = st.text_input("Activation Code", type="password", placeholder="e.g. PRO-301", key="main_code")
         if st.button("🔓 Activate Monthly Plan", use_container_width=True):
-            if unlocked := try_unlock_code(user_code):
+            if unlocked := try_unlock_code(uc):
                 sync_to_browser()
                 st.success(f"🎉 {unlocked} Plan activated for 30 days!")
                 time.sleep(0.8)
@@ -111,34 +124,26 @@ def render_upgrade_panel():
             else:
                 st.error("Invalid activation code.")
 
-# --- 4. ENFORCE PAUSE/RESUME ACTIVE TIMER & 24H COOLDOWN ---
+# --- 4. ENFORCE PAUSE/RESUME TIMER & 24H COOLDOWN ---
 active_tier = st.session_state.active_tier
 days_left = max(1, int(SUBSCRIPTION_DAYS - ((now - st.session_state.sub_start) / 86400))) if active_tier != "Free" and st.session_state.sub_start else 0
 daily_limit_sec = TIERS[active_tier]["hours"] * 3600
 
 if TIERS[active_tier]["hours"] < 24:
-    # Check if currently in a 24-hour lockout
     if st.session_state.lock_until > now:
-        secs_left = int(st.session_state.lock_until - now)
+        sl = int(st.session_state.lock_until - now)
         st.title(f"⏳ {APP_NAME} — Daily Limit Reached ({active_tier} Plan)")
-        st.warning(f"You used all **{TIERS[active_tier]['hours']} hours**. Next session unlocks in **{secs_left // 3600}h {(secs_left % 3600) // 60}m**, or upgrade below:")
+        st.warning(f"You used all **{TIERS[active_tier]['hours']} hours**. Next session unlocks in **{sl // 3600}h {(sl % 3600) // 60}m**, or upgrade below:")
         render_upgrade_panel()
         st.stop()
     elif st.session_state.lock_until > 0 and now >= st.session_state.lock_until:
-        # 24h cooldown finished -> reset active usage counter to 0
-        st.session_state.used_sec = 0
-        st.session_state.lock_until = 0
+        st.session_state.used_sec, st.session_state.lock_until = 0, 0
         sync_to_browser()
 
-    # Check if active usage just hit the daily limit
     if st.session_state.used_sec >= daily_limit_sec:
         st.session_state.lock_until = now + (COOLDOWN_HOURS * 3600)
         sync_to_browser()
         st.rerun()
-
-    remaining_sec = max(0, int(daily_limit_sec - st.session_state.used_sec))
-else:
-    remaining_sec = None
 
 # --- 5. SIDEBAR & LIVE ACTIVE-ONLY COUNTDOWN ---
 with st.sidebar:
@@ -149,49 +154,32 @@ with st.sidebar:
         badge = f"💎 **{active_tier}**" if active_tier != "Free" else "🆓 **Free Plan**"
         sub_note = f"\n\nValid for **{days_left} days**" if active_tier != "Free" else ""
         st.info(f"{badge} ({TIERS[active_tier]['hours']}h active/day){sub_note}")
-        # Live JS countdown that ONLY ticks while the tab is open & pauses automatically when closed
         components.html(f"""
-        <div id="timer-box" style="font-family:sans-serif;background:#1A1F2C;color:#00E5FF;padding:10px;border-radius:8px;text-align:center;font-weight:bold;font-size:15px;">
-            ⏳ Loading timer...
-        </div>
+        <div id="tbox" style="font-family:sans-serif;background:#1A1F2C;color:#00E5FF;padding:10px;border-radius:8px;text-align:center;font-weight:bold;font-size:15px;">⏳ Loading...</div>
         <script>
         let used = parseFloat(localStorage.getItem('ykai_used_sec') || '{st.session_state.used_sec}');
-        const limit = {daily_limit_sec};
-        const box = document.getElementById('timer-box');
-        function updateUI() {{
-            let rem = Math.max(0, Math.floor(limit - used));
-            let h = Math.floor(rem / 3600);
-            let m = Math.floor((rem % 3600) / 60);
-            let s = rem % 60;
-            box.innerText = `⏳ Active Time Left: ${{h}}h ${{m}}m ${{s}}s`;
-            if (rem <= 0) {{
-                localStorage.setItem('ykai_lock_until', String(Math.floor(Date.now()/1000) + {COOLDOWN_HOURS * 3600}));
-                window.parent.location.reload();
-            }}
+        const lim = {daily_limit_sec}, box = document.getElementById('tbox');
+        function upd() {{
+            let r = Math.max(0, Math.floor(lim - used));
+            box.innerText = `⏳ Active Left: ${{Math.floor(r/3600)}}h ${{Math.floor((r%3600)/60)}}m ${{r%60}}s`;
+            if (r <= 0) {{ localStorage.setItem('ykai_lock_until', String(Math.floor(Date.now()/1000) + {COOLDOWN_HOURS * 3600})); window.parent.location.reload(); }}
         }}
-        updateUI();
-        setInterval(() => {{
-            if (!document.hidden) {{
-                used += 1;
-                localStorage.setItem('ykai_used_sec', String(used));
-                updateUI();
-            }}
-        }}, 1000);
+        upd();
+        setInterval(() => {{ if (!document.hidden) {{ used += 1; localStorage.setItem('ykai_used_sec', String(used)); upd(); }} }}, 1000);
         </script>
-        """, height=52)
+        """, height=50)
 
     if active_tier != "Pro Max":
         with st.expander("🚀 Upgrade Daily Hours (QR)", expanded=True):
-            side_plan = st.selectbox("Select Plan:", ["Lite (₹100)", "Amateur (₹500)", "Pro (₹1000)", "Pro Max (₹1500)"])
-            plan_key = side_plan.split(" (")[0]
-            qr_file = TIERS[plan_key]["qr"]
-            if os.path.exists(qr_file):
-                st.image(qr_file, caption=f"Scan to pay {TIERS[plan_key]['price']} / month")
+            sp = st.selectbox("Select Plan:", ["Lite (₹100)", "Amateur (₹500)", "Pro (₹1000)", "Pro Max (₹1500)"])
+            pk = sp.split(" (")[0]
+            if os.path.exists(TIERS[pk]["qr"]):
+                st.image(TIERS[pk]["qr"], caption=f"Scan to pay {TIERS[pk]['price']} / month")
             else:
-                st.error(f"Missing `{qr_file}` in GitHub!")
-            side_code = st.text_input("Enter Activation Code", type="password", key="side_code")
+                st.error(f"Missing `{TIERS[pk]['qr']}` in GitHub!")
+            sc = st.text_input("Enter Activation Code", type="password", key="side_code")
             if st.button("🔓 Activate", key="side_act", use_container_width=True):
-                if unlocked := try_unlock_code(side_code):
+                if unlocked := try_unlock_code(sc):
                     sync_to_browser()
                     st.success(f"🎉 {unlocked} Plan activated!")
                     time.sleep(0.8)
@@ -205,17 +193,16 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-# --- 6. CHAT & IMAGE STUDIO ---
+# --- 6. MAIN WORKSPACE ---
 if "g4f_client" not in st.session_state:
     st.session_state.g4f_client = Client()
 
 if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
     st.caption(f"Plan: **{active_tier}** • Timer pauses automatically when you close the app")
-    if "messages" not in st.session_state:
-        st.session_state.messages = []
-    for msg in st.session_state.messages:
-        st.chat_message(msg["role"]).markdown(msg["content"])
+    st.session_state.setdefault("messages", [])
+    for m in st.session_state.messages:
+        st.chat_message(m["role"]).markdown(m["content"])
     if prompt := st.chat_input("Ask Y.K.A.I. anything..."):
         st.session_state.messages.append({"role": "user", "content": prompt})
         st.chat_message("user").markdown(prompt)
