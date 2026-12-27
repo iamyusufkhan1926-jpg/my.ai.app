@@ -1,12 +1,9 @@
-import os
-import time
-import base64
-import requests
+import os, time, base64, requests
 import streamlit as st
 import streamlit.components.v1 as components
 from g4f.client import Client
 
-# --- 1. SETTINGS & TIERS (CODES IN PYTHON) ---
+# --- 1. SETTINGS & TIERS ---
 APP_NAME, APP_ICON = "Y.K.A.I.", "⚡"
 COOLDOWN_HOURS, SUBSCRIPTION_DAYS = 24, 30
 
@@ -22,8 +19,7 @@ st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON, layout="centered")
 
 # --- 2. SYNC BROWSER LOCALSTORAGE (REFRESH-PROOF) ---
 if "synced" not in st.query_params:
-    components.html("""
-    <script>
+    components.html("""<script>
     const p = new URLSearchParams(window.parent.location.search);
     p.set('synced', '1');
     p.set('used', localStorage.getItem('ykai_used_sec') || '0');
@@ -32,35 +28,27 @@ if "synced" not in st.query_params:
     p.set('sub', localStorage.getItem('ykai_sub_start') || '0');
     window.parent.history.replaceState({}, '', '?' + p.toString());
     window.parent.location.reload();
-    </script>
-    """, height=0)
+    </script>""", height=0)
     st.stop()
 
 now = time.time()
-
-# --- 3. RESTORE STATE & HELPERS ---
 if "active_tier" not in st.session_state:
-    qt = st.query_params.get("tier", "Free")
-    qs = float(st.query_params.get("sub", "0") or 0)
+    qt, qs = st.query_params.get("tier", "Free"), float(st.query_params.get("sub", "0") or 0)
     if qt in TIERS and qt != "Free" and qs > 0 and ((now - qs) / 86400) < SUBSCRIPTION_DAYS:
         st.session_state.active_tier, st.session_state.sub_start = qt, qs
     else:
         st.session_state.active_tier, st.session_state.sub_start = "Free", 0
 
-if "used_sec" not in st.session_state:
-    st.session_state.used_sec = float(st.query_params.get("used", "0") or 0)
-if "lock_until" not in st.session_state:
-    st.session_state.lock_until = float(st.query_params.get("lock", "0") or 0)
+st.session_state.setdefault("used_sec", float(st.query_params.get("used", "0") or 0))
+st.session_state.setdefault("lock_until", float(st.query_params.get("lock", "0") or 0))
 
 def sync_to_browser():
-    components.html(f"""
-    <script>
+    components.html(f"""<script>
     localStorage.setItem('ykai_tier', '{st.session_state.active_tier}');
     localStorage.setItem('ykai_sub_start', '{st.session_state.sub_start}');
     localStorage.setItem('ykai_used_sec', '{st.session_state.used_sec}');
     localStorage.setItem('ykai_lock_until', '{st.session_state.lock_until}');
-    </script>
-    """, height=0)
+    </script>""", height=0)
 
 def try_unlock_code(entered):
     code = entered.strip().upper()
@@ -82,7 +70,6 @@ def generate_image(client, raw_prompt, style, boost):
             return
         if b:
             final_prompt = b
-
     for m_name in ["flux-pro", "dall-e-3", "flux"]:
         try:
             res = client.images.generate(model=m_name, prompt=final_prompt, response_format="b64_json")
@@ -99,19 +86,14 @@ def generate_image(client, raw_prompt, style, boost):
 def render_upgrade_panel():
     st.subheader("💎 Upgrade Your Daily Limit (30-Day Plans)")
     sel = st.radio("Select a monthly plan:", [
-        "Lite — ₹100/month (10 hours/day)",
-        "Amateur — ₹500/month (15 hours/day)",
-        "Pro — ₹1000/month (18 hours/day)",
-        "Pro Max — ₹1500/month (24 hours/day)",
+        "Lite — ₹100/month (10 hours/day)", "Amateur — ₹500/month (15 hours/day)",
+        "Pro — ₹1000/month (18 hours/day)", "Pro Max — ₹1500/month (24 hours/day)",
     ])
     info = TIERS[sel.split(" — ")[0]]
     c1, c2 = st.columns(2)
     with c1:
         st.markdown(f"**Scan Exact Amount: {info['price']}**")
-        if os.path.exists(info["qr"]):
-            st.image(info["qr"], caption=f"{info['price']} / month", width=220)
-        else:
-            st.error(f"Missing `{info['qr']}` in GitHub!")
+        st.image(info["qr"], caption=f"{info['price']} / month", width=220) if os.path.exists(info["qr"]) else st.error(f"Missing `{info['qr']}`!")
     with c2:
         st.markdown("**Enter Your Activation Code**")
         uc = st.text_input("Activation Code", type="password", placeholder="e.g. PRO-301", key="main_code")
@@ -119,12 +101,11 @@ def render_upgrade_panel():
             if unlocked := try_unlock_code(uc):
                 sync_to_browser()
                 st.success(f"🎉 {unlocked} Plan activated for 30 days!")
-                time.sleep(0.8)
-                st.rerun()
+                time.sleep(0.8); st.rerun()
             else:
                 st.error("Invalid activation code.")
 
-# --- 4. ENFORCE PAUSE/RESUME TIMER & 24H COOLDOWN ---
+# --- 3. ENFORCE PAUSE/RESUME TIMER & 24H COOLDOWN ---
 active_tier = st.session_state.active_tier
 days_left = max(1, int(SUBSCRIPTION_DAYS - ((now - st.session_state.sub_start) / 86400))) if active_tier != "Free" and st.session_state.sub_start else 0
 daily_limit_sec = TIERS[active_tier]["hours"] * 3600
@@ -134,18 +115,15 @@ if TIERS[active_tier]["hours"] < 24:
         sl = int(st.session_state.lock_until - now)
         st.title(f"⏳ {APP_NAME} — Daily Limit Reached ({active_tier} Plan)")
         st.warning(f"You used all **{TIERS[active_tier]['hours']} hours**. Next session unlocks in **{sl // 3600}h {(sl % 3600) // 60}m**, or upgrade below:")
-        render_upgrade_panel()
-        st.stop()
+        render_upgrade_panel(); st.stop()
     elif st.session_state.lock_until > 0 and now >= st.session_state.lock_until:
         st.session_state.used_sec, st.session_state.lock_until = 0, 0
         sync_to_browser()
-
     if st.session_state.used_sec >= daily_limit_sec:
         st.session_state.lock_until = now + (COOLDOWN_HOURS * 3600)
-        sync_to_browser()
-        st.rerun()
+        sync_to_browser(); st.rerun()
 
-# --- 5. SIDEBAR & LIVE ACTIVE-ONLY COUNTDOWN ---
+# --- 4. SIDEBAR & LIVE ACTIVE-ONLY COUNTDOWN ---
 with st.sidebar:
     st.title(f"{APP_ICON} {APP_NAME}")
     if active_tier == "Pro Max":
@@ -154,8 +132,7 @@ with st.sidebar:
         badge = f"💎 **{active_tier}**" if active_tier != "Free" else "🆓 **Free Plan**"
         sub_note = f"\n\nValid for **{days_left} days**" if active_tier != "Free" else ""
         st.info(f"{badge} ({TIERS[active_tier]['hours']}h active/day){sub_note}")
-        components.html(f"""
-        <div id="tbox" style="font-family:sans-serif;background:#1A1F2C;color:#00E5FF;padding:10px;border-radius:8px;text-align:center;font-weight:bold;font-size:15px;">⏳ Loading...</div>
+        components.html(f"""<div id="tbox" style="font-family:sans-serif;background:#1A1F2C;color:#00E5FF;padding:10px;border-radius:8px;text-align:center;font-weight:bold;font-size:15px;">⏳ Loading...</div>
         <script>
         let used = parseFloat(localStorage.getItem('ykai_used_sec') || '{st.session_state.used_sec}');
         const lim = {daily_limit_sec}, box = document.getElementById('tbox');
@@ -164,38 +141,28 @@ with st.sidebar:
             box.innerText = `⏳ Active Left: ${{Math.floor(r/3600)}}h ${{Math.floor((r%3600)/60)}}m ${{r%60}}s`;
             if (r <= 0) {{ localStorage.setItem('ykai_lock_until', String(Math.floor(Date.now()/1000) + {COOLDOWN_HOURS * 3600})); window.parent.location.reload(); }}
         }}
-        upd();
-        setInterval(() => {{ if (!document.hidden) {{ used += 1; localStorage.setItem('ykai_used_sec', String(used)); upd(); }} }}, 1000);
-        </script>
-        """, height=50)
+        upd(); setInterval(() => {{ if (!document.hidden) {{ used += 1; localStorage.setItem('ykai_used_sec', String(used)); upd(); }} }}, 1000);
+        </script>""", height=50)
 
     if active_tier != "Pro Max":
         with st.expander("🚀 Upgrade Daily Hours (QR)", expanded=True):
             sp = st.selectbox("Select Plan:", ["Lite (₹100)", "Amateur (₹500)", "Pro (₹1000)", "Pro Max (₹1500)"])
             pk = sp.split(" (")[0]
-            if os.path.exists(TIERS[pk]["qr"]):
-                st.image(TIERS[pk]["qr"], caption=f"Scan to pay {TIERS[pk]['price']} / month")
-            else:
-                st.error(f"Missing `{TIERS[pk]['qr']}` in GitHub!")
+            st.image(TIERS[pk]["qr"], caption=f"Scan to pay {TIERS[pk]['price']} / month") if os.path.exists(TIERS[pk]["qr"]) else st.error(f"Missing `{TIERS[pk]['qr']}`!")
             sc = st.text_input("Enter Activation Code", type="password", key="side_code")
             if st.button("🔓 Activate", key="side_act", use_container_width=True):
                 if unlocked := try_unlock_code(sc):
-                    sync_to_browser()
-                    st.success(f"🎉 {unlocked} Plan activated!")
-                    time.sleep(0.8)
-                    st.rerun()
+                    sync_to_browser(); st.success(f"🎉 {unlocked} Plan activated!"); time.sleep(0.8); st.rerun()
                 else:
                     st.error("Invalid code.")
 
     st.divider()
     mode = st.radio("Choose a tool:", ["💬 Chat", "🎨 Image Studio"])
     if mode == "💬 Chat" and st.button("🗑️ Clear Chat"):
-        st.session_state.messages = []
-        st.rerun()
+        st.session_state.messages = []; st.rerun()
 
-# --- 6. MAIN WORKSPACE ---
-if "g4f_client" not in st.session_state:
-    st.session_state.g4f_client = Client()
+# --- 5. MAIN WORKSPACE ---
+st.session_state.setdefault("g4f_client", Client())
 
 if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
@@ -209,3 +176,6 @@ if mode == "💬 Chat":
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
                 try:
+                    msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful, sharp, and concise AI assistant."}] + st.session_state.messages[-10:]
+                    reply = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs).choices[0].message.content
+                    st.markdown(reply); st.session_state.messages.append({"role": "assistant", "content": reply})
