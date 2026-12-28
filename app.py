@@ -3,7 +3,6 @@ import streamlit as st
 import streamlit.components.v1 as components
 from g4f.client import Client
 
-# --- 1. SETTINGS & TIERS ---
 APP_NAME, APP_ICON = "Y.K.A.I.", "⚡"
 COOLDOWN_HOURS, SUBSCRIPTION_DAYS = 24, 30
 
@@ -17,7 +16,6 @@ TIERS = {
 
 st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON, layout="centered")
 
-# --- 2. SYNC BROWSER LOCALSTORAGE (REFRESH-PROOF) ---
 if "synced" not in st.query_params:
     components.html("""<script>
     const p = new URLSearchParams(window.parent.location.search);
@@ -78,7 +76,6 @@ def render_upgrade_panel():
             else:
                 st.error("Invalid activation code.")
 
-# --- 3. ENFORCE PAUSE/RESUME TIMER & 24H COOLDOWN ---
 active_tier = st.session_state.active_tier
 days_left = max(1, int(SUBSCRIPTION_DAYS - ((now - st.session_state.sub_start) / 86400))) if active_tier != "Free" and st.session_state.sub_start else 0
 daily_limit_sec = TIERS[active_tier]["hours"] * 3600
@@ -96,7 +93,6 @@ if TIERS[active_tier]["hours"] < 24:
         st.session_state.lock_until = now + (COOLDOWN_HOURS * 3600)
         sync_to_browser(); st.rerun()
 
-# --- 4. SIDEBAR & LIVE COUNTDOWN ---
 with st.sidebar:
     st.title(f"{APP_ICON} {APP_NAME}")
     if active_tier == "Pro Max":
@@ -134,7 +130,6 @@ with st.sidebar:
     if mode == "💬 Chat" and st.button("🗑️ Clear Chat"):
         st.session_state.messages = []; st.rerun()
 
-# --- 5. MAIN WORKSPACE ---
 st.session_state.setdefault("g4f_client", Client())
 
 if mode == "💬 Chat":
@@ -151,29 +146,22 @@ if mode == "💬 Chat":
                 try:
                     msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful AI assistant."}] + st.session_state.messages[-10:]
                     reply = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs).choices[0].message.content
-                    st.markdown(reply)
-                    st.session_state.messages.append({"role": "assistant", "content": reply})
+                    st.markdown(reply); st.session_state.messages.append({"role": "assistant", "content": reply})
                 except Exception as e:
                     st.error(f"Busy—try again: {e}")
 else:
     st.title(f"🎨 {APP_NAME} — Image Studio")
-    c1, c2 = st.columns([2, 1])
-    style = c1.selectbox("Style Preset:", ["Photorealistic", "Cinematic", "3D Render", "Anime", "Minimalist Logo"])
-    boost = c2.checkbox("✨ Auto-Enhance", value=False)
+    style = st.selectbox("Style Preset:", ["Photorealistic", "Cinematic", "3D Render", "Anime", "Minimalist Logo"])
     if img_p := st.chat_input("Describe a safe image to create..."):
         st.chat_message("user").markdown(img_p)
         with st.chat_message("assistant"):
             with st.spinner("Rendering image..."):
                 try:
                     fp = f"{img_p}, {style} style, sharp focus, high detail"
-                    if boost:
-                        b = st.session_state.g4f_client.chat.completions.create(model="", messages=[
-                            {"role": "system", "content": "Expand safe image ideas into 1 vivid visual sentence. If unsafe, reply REFUSED."},
-                            {"role": "user", "content": fp}
-                        ]).choices[0].message.content.strip()
-                        if "REFUSED" in b or "cannot" in b.lower() or "can't" in b.lower():
-                            st.warning("Please enter a safe description."); st.stop()
-                        if b: fp = b
-                    img = None
-                    for mn in ["flux-pro", "dall-e-3", "flux"]:
-                        try:
+                    res = st.session_state.g4f_client.images.generate(model="flux", prompt=fp, response_format="b64_json")
+                    it = res.data[0]
+                    img = base64.b64decode(it.b64_json) if getattr(it, "b64_json", None) else requests.get(it.url, timeout=60).content
+                    st.image(img, caption=fp)
+                    st.download_button("Download Image", data=img, file_name="ykai_art.png", mime="image/png")
+                except Exception as e:
+                    st.error(f"Notice: {e}")
