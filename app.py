@@ -58,31 +58,6 @@ def try_unlock_code(entered):
             return t_name
     return None
 
-def generate_image(client, raw_prompt, style, boost):
-    final_prompt = f"{raw_prompt}, {style} style, sharp focus, high detail"
-    if boost:
-        b = client.chat.completions.create(model="", messages=[
-            {"role": "system", "content": "Expand safe, family-friendly image ideas into 1 vivid visual sentence. If unsafe, reply REFUSED."},
-            {"role": "user", "content": final_prompt}
-        ]).choices[0].message.content.strip()
-        if "REFUSED" in b or "cannot" in b.lower() or "can't" in b.lower():
-            st.warning("Please enter a safe, appropriate description.")
-            return
-        if b:
-            final_prompt = b
-    for m_name in ["flux-pro", "dall-e-3", "flux"]:
-        try:
-            res = client.images.generate(model=m_name, prompt=final_prompt, response_format="b64_json")
-            item = res.data[0]
-            img = base64.b64decode(item.b64_json) if getattr(item, "b64_json", None) else requests.get(item.url, timeout=60).content
-            if img:
-                st.image(img, caption=final_prompt)
-                st.download_button("Download Image", data=img, file_name="ykai_art.png", mime="image/png")
-                return
-        except Exception:
-            continue
-    st.error("Free image servers are busy right now. Please try again in a few seconds.")
-
 def render_upgrade_panel():
     st.subheader("💎 Upgrade Your Daily Limit (30-Day Plans)")
     sel = st.radio("Select a monthly plan:", [
@@ -99,9 +74,7 @@ def render_upgrade_panel():
         uc = st.text_input("Activation Code", type="password", placeholder="e.g. PRO-301", key="main_code")
         if st.button("🔓 Activate Monthly Plan", use_container_width=True):
             if unlocked := try_unlock_code(uc):
-                sync_to_browser()
-                st.success(f"🎉 {unlocked} Plan activated for 30 days!")
-                time.sleep(0.8); st.rerun()
+                sync_to_browser(); st.success(f"🎉 {unlocked} Plan activated for 30 days!"); time.sleep(0.8); st.rerun()
             else:
                 st.error("Invalid activation code.")
 
@@ -123,7 +96,7 @@ if TIERS[active_tier]["hours"] < 24:
         st.session_state.lock_until = now + (COOLDOWN_HOURS * 3600)
         sync_to_browser(); st.rerun()
 
-# --- 4. SIDEBAR & LIVE ACTIVE-ONLY COUNTDOWN ---
+# --- 4. SIDEBAR & LIVE COUNTDOWN ---
 with st.sidebar:
     st.title(f"{APP_ICON} {APP_NAME}")
     if active_tier == "Pro Max":
@@ -166,7 +139,7 @@ st.session_state.setdefault("g4f_client", Client())
 
 if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
-    st.caption(f"Plan: **{active_tier}** • Timer pauses automatically when you close the app")
+    st.caption(f"Plan: **{active_tier}** • Timer pauses when closed")
     st.session_state.setdefault("messages", [])
     for m in st.session_state.messages:
         st.chat_message(m["role"]).markdown(m["content"])
@@ -176,6 +149,31 @@ if mode == "💬 Chat":
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
                 try:
-                    msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful, sharp, and concise AI assistant."}] + st.session_state.messages[-10:]
+                    msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful AI assistant."}] + st.session_state.messages[-10:]
                     reply = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs).choices[0].message.content
-                    st.markdown(reply); st.session_state.messages.append({"role": "assistant", "content": reply})
+                    st.markdown(reply)
+                    st.session_state.messages.append({"role": "assistant", "content": reply})
+                except Exception as e:
+                    st.error(f"Busy—try again: {e}")
+else:
+    st.title(f"🎨 {APP_NAME} — Image Studio")
+    c1, c2 = st.columns([2, 1])
+    style = c1.selectbox("Style Preset:", ["Photorealistic", "Cinematic", "3D Render", "Anime", "Minimalist Logo"])
+    boost = c2.checkbox("✨ Auto-Enhance", value=False)
+    if img_p := st.chat_input("Describe a safe image to create..."):
+        st.chat_message("user").markdown(img_p)
+        with st.chat_message("assistant"):
+            with st.spinner("Rendering image..."):
+                try:
+                    fp = f"{img_p}, {style} style, sharp focus, high detail"
+                    if boost:
+                        b = st.session_state.g4f_client.chat.completions.create(model="", messages=[
+                            {"role": "system", "content": "Expand safe image ideas into 1 vivid visual sentence. If unsafe, reply REFUSED."},
+                            {"role": "user", "content": fp}
+                        ]).choices[0].message.content.strip()
+                        if "REFUSED" in b or "cannot" in b.lower() or "can't" in b.lower():
+                            st.warning("Please enter a safe description."); st.stop()
+                        if b: fp = b
+                    img = None
+                    for mn in ["flux-pro", "dall-e-3", "flux"]:
+                        try:
