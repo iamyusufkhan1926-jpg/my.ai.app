@@ -1,15 +1,13 @@
-import io
+import os
 import re
 import base64
+import asyncio
 import streamlit as st
 import streamlit.components.v1 as components
 from g4f.client import Client
-from gtts import gTTS
+import edge_tts
 
-# --- SETTINGS (ENTER NUMBER OF YEARS BELOW) ---
 APP_NAME, APP_ICON = "Y.K.A.I.", "🎶"
-MARRIED_YEARS = "48"  # <-- Change this to the exact number of years Nani & Nanu have been married!
-
 st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON, layout="centered")
 
 st.title(f"{APP_ICON} {APP_NAME}")
@@ -20,12 +18,12 @@ st.session_state.setdefault("messages", [])
 
 with st.sidebar:
     st.header("Celebration Mode 🎉")
-    st.info("Turn your speaker or phone volume to **100%**, then type:\n\n**Sing an anniversary song for Nani and Nanu!**")
+    st.info("Turn your speaker volume to **100%**, then type:\n\n**Sing a happy anniversary song for Nani and Nanu!**")
     if st.button("🗑️ Clear Chat"):
         st.session_state.messages = []
         st.rerun()
 
-def play_loud_song(mp3_bytes):
+def play_loud_audio(mp3_bytes):
     b64 = base64.b64encode(mp3_bytes).decode()
     components.html(f"""
     <audio id="song" controls autoplay style="width:100%;">
@@ -37,6 +35,14 @@ def play_loud_song(mp3_bytes):
         a.play().catch(() => {{}});
     </script>
     """, height=60)
+
+async def make_neural_voice(text):
+    communicate = edge_tts.Communicate(text, "hi-IN-SwaraNeural", rate="-5%", pitch="+4Hz")
+    out = b""
+    async for chunk in communicate.stream():
+        if chunk["type"] == "audio":
+            out += chunk["data"]
+    return out
 
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
@@ -51,10 +57,10 @@ if prompt := st.chat_input("Say something or tell me to sing a song..."):
     wants_song = any(w in prompt.lower() for w in ["sing", "song", "gaana", "gao", "music", "anniversary", "mubarak"])
 
     with st.chat_message("assistant"):
-        with st.spinner("Awaz set kar raha hoon..." if wants_song else "Thinking..."):
+        with st.spinner("Taiyaar ho raha hoon..." if wants_song else "Thinking..."):
             try:
                 sys_prompt = (
-                    f"You are Y.K.A.I., a joyful, loving AI singer. Write a short, heartfelt, rhythmic, rhyming anniversary song in a sweet Hindi-Urdu mix (written in Roman Hindi/Urdu script so it is easy to read and pronounce aloud) celebrating Nani and Nanu's {MARRIED_YEARS} years of marriage together. Include warm wishes, pyaar, dua, and happiness. Output ONLY the song lyrics with musical notes like ♪ ♫ and NO intro or outro text!"
+                    "You are Y.K.A.I., a loving AI singer. Write a short, emotional, rhyming anniversary song in Hindi-Urdu mix (Roman script) for Nani and Nanu. Output ONLY the lyrics with ♪ ♫ and no extra talk."
                     if wants_song else
                     "You are Y.K.A.I., a helpful, warm, and concise AI assistant."
                 )
@@ -66,13 +72,16 @@ if prompt := st.chat_input("Say something or tell me to sing a song..."):
 
                 msg_data = {"role": "assistant", "content": reply}
                 if wants_song:
-                    clean_text = re.sub(r"[#*♪♫🎵🎶_]", "", reply)
-                    buf = io.BytesIO()
-                    gTTS(text=clean_text, lang="hi", slow=False).write_to_fp(buf)
-                    audio_bytes = buf.getvalue()
-                    play_loud_song(audio_bytes)
+                    if os.path.exists("anniversary_song.mp3"):
+                        with open("anniversary_song.mp3", "rb") as f:
+                            audio_bytes = f.read()
+                    else:
+                        clean_text = re.sub(r"[#*♪♫🎵🎶_]", "", reply)
+                        audio_bytes = asyncio.run(make_neural_voice(clean_text))
+
+                    play_loud_audio(audio_bytes)
                     msg_data["audio"] = audio_bytes
 
                 st.session_state.messages.append(msg_data)
             except Exception as e:
-                st.error(f"Free server is busy—please try sending again: {e}")
+                st.error(f"Server busy—please try again: {e}")
