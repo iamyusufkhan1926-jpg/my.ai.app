@@ -154,7 +154,7 @@ if mode == "💬 Chat":
             with st.spinner("Thinking..."):
                 try:
                     msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful AI assistant."}] + st.session_state.messages[-10:]
-                                        reply = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs).choices[0].message.content
+                    reply = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs).choices[0].message.content
                     st.markdown(reply)
                     st.session_state.messages.append({"role": "assistant", "content": reply})
                 except Exception as e:
