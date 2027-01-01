@@ -17,16 +17,8 @@ TIERS = {
 st.set_page_config(page_title=APP_NAME, page_icon=APP_ICON, layout="centered")
 
 if "synced" not in st.query_params:
-    components.html("""<script>
-    const p = new URLSearchParams(window.parent.location.search);
-    p.set('synced', '1');
-    p.set('used', localStorage.getItem('ykai_used_sec') || '0');
-    p.set('lock', localStorage.getItem('ykai_lock_until') || '0');
-    p.set('tier', localStorage.getItem('ykai_tier') || 'Free');
-    p.set('sub', localStorage.getItem('ykai_sub_start') || '0');
-    window.parent.history.replaceState({}, '', '?' + p.toString());
-    window.parent.location.reload();
-    </script>""", height=0)
+    js_sync = "<script>const p=new URLSearchParams(window.parent.location.search);p.set('synced','1');p.set('used',localStorage.getItem('ykai_used_sec')||'0');p.set('lock',localStorage.getItem('ykai_lock_until')||'0');p.set('tier',localStorage.getItem('ykai_tier')||'Free');p.set('sub',localStorage.getItem('ykai_sub_start')||'0');window.parent.history.replaceState({},'','?'+p.toString());window.parent.location.reload();</script>"
+    components.html(js_sync, height=0)
     st.stop()
 
 now = time.time()
@@ -41,12 +33,8 @@ st.session_state.setdefault("used_sec", float(st.query_params.get("used", "0") o
 st.session_state.setdefault("lock_until", float(st.query_params.get("lock", "0") or 0))
 
 def sync_to_browser():
-    components.html(f"""<script>
-    localStorage.setItem('ykai_tier', '{st.session_state.active_tier}');
-    localStorage.setItem('ykai_sub_start', '{st.session_state.sub_start}');
-    localStorage.setItem('ykai_used_sec', '{st.session_state.used_sec}');
-    localStorage.setItem('ykai_lock_until', '{st.session_state.lock_until}');
-    </script>""", height=0)
+    js = f"<script>localStorage.setItem('ykai_tier','{st.session_state.active_tier}');localStorage.setItem('ykai_sub_start','{st.session_state.sub_start}');localStorage.setItem('ykai_used_sec','{st.session_state.used_sec}');localStorage.setItem('ykai_lock_until','{st.session_state.lock_until}');</script>"
+    components.html(js, height=0)
 
 def try_unlock_code(entered):
     code = entered.strip().upper()
@@ -105,40 +93,33 @@ def process_image_request(client, prompt_text, style_name, uploaded_img):
             continue
     st.error("Free image servers are busy right now. Please try again in a few seconds.")
 
-def run_main_ui(client, active_tier, daily_hours):
-    mode = st.sidebar.radio("Choose a tool:", ["💬 Chat", "🎨 Image Studio & Editor"])
-    if mode == "💬 Chat":
-        if st.sidebar.button("🗑️ Clear Chat"):
-            st.session_state.messages = []; st.rerun()
+def render_sidebar(active_tier, days_left, daily_limit_sec):
+    with st.sidebar:
         st.title(f"{APP_ICON} {APP_NAME}")
-        st.caption(f"Plan: **{active_tier}** ({daily_hours}h/day) • Timer pauses when closed")
-        st.session_state.setdefault("messages", [])
-        for m in st.session_state.messages:
-            st.chat_message(m["role"]).markdown(m["content"])
-        if prompt := st.chat_input("Ask Y.K.A.I. anything..."):
-            st.session_state.messages.append({"role": "user", "content": prompt})
-            st.chat_message("user").markdown(prompt)
-            with st.chat_message("assistant"):
-                with st.spinner("Thinking..."):
-                    try:
-                        msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful AI assistant."}] + st.session_state.messages[-10:]
-                        reply = client.chat.completions.create(model="", messages=msgs).choices[0].message.content
-                        st.markdown(reply)
-                        st.session_state.messages.append({"role": "assistant", "content": reply})
-                    except Exception as e:
-                        st.error(f"Busy—try again: {e}")
-    else:
-        st.title(f"🎨 {APP_NAME} — Image Studio & Editor")
-        uploaded = st.file_uploader("1. Upload a photo to edit (or leave empty to generate new):", type=["png", "jpg", "jpeg"])
-        if uploaded:
-            st.image(uploaded, caption="Original Photo", width=240)
-        style = st.selectbox("2. Choose Style Preset:", ["Photorealistic", "Cinematic", "3D Render", "Anime", "Minimalist Logo"])
-        hint = "3. Type your edit (e.g., 'change background to Paris')..." if uploaded else "3. Describe a safe image to create..."
-        if img_p := st.chat_input(hint):
-            st.chat_message("user").markdown(img_p)
-            with st.chat_message("assistant"):
-                with st.spinner("AI is inspecting and editing your photo..." if uploaded else "Rendering image..."):
-                    process_image_request(client, img_p, style, uploaded)
+        if active_tier == "Pro Max":
+            st.success(f"👑 **Pro Max** (24h Unlimited)\n\nValid for **{days_left} days**")
+        else:
+            badge = f"💎 **{active_tier}**" if active_tier != "Free" else "🆓 **Free Plan**"
+            sub_note = f"\n\nValid for **{days_left} days**" if active_tier != "Free" else ""
+            st.info(f"{badge} ({TIERS[active_tier]['hours']}h active/day){sub_note}")
+            timer_html = f"<div id='tbox' style='font-family:sans-serif;background:#1A1F2C;color:#00E5FF;padding:10px;border-radius:8px;text-align:center;font-weight:bold;font-size:15px;'>⏳ Loading...</div><script>let used=parseFloat(localStorage.getItem('ykai_used_sec')||'{st.session_state.used_sec}');const lim={daily_limit_sec},box=document.getElementById('tbox');function upd(){{let r=Math.max(0,Math.floor(lim-used));box.innerText='⏳ Active Left: '+Math.floor(r/3600)+'h '+Math.floor((r%3600)/60)+'m '+(r%60)+'s';if(r<=0){{localStorage.setItem('ykai_lock_until',String(Math.floor(Date.now()/1000)+{COOLDOWN_HOURS*3600}));window.parent.location.reload();}}}}upd();setInterval(()=>{{if(!document.hidden){{used+=1;localStorage.setItem('ykai_used_sec',String(used));upd();}}}},1000);</script>"
+            components.html(timer_html, height=50)
+        if active_tier != "Pro Max":
+            with st.expander("🚀 Upgrade Daily Hours (QR)", expanded=True):
+                sp = st.selectbox("Select Plan:", ["Lite (₹100)", "Amateur (₹500)", "Pro (₹1000)", "Pro Max (₹1500)"])
+                pk = sp.split(" (")[0]
+                st.image(TIERS[pk]["qr"], caption=f"Scan to pay {TIERS[pk]['price']} / month") if os.path.exists(TIERS[pk]["qr"]) else st.error(f"Missing `{TIERS[pk]['qr']}`!")
+                sc = st.text_input("Enter Activation Code", type="password", key="side_code")
+                if st.button("🔓 Activate", key="side_act", use_container_width=True):
+                    if unlocked := try_unlock_code(sc):
+                        sync_to_browser(); st.success(f"🎉 {unlocked} Plan activated!"); time.sleep(0.8); st.rerun()
+                    else:
+                        st.error("Invalid code.")
+        st.divider()
+        mode = st.radio("Choose a tool:", ["💬 Chat", "🎨 Image Studio & Editor"])
+        if mode == "💬 Chat" and st.button("🗑️ Clear Chat"):
+            st.session_state.messages = []; st.rerun()
+        return mode
 
 active_tier = st.session_state.active_tier
 days_left = max(1, int(SUBSCRIPTION_DAYS - ((now - st.session_state.sub_start) / 86400))) if active_tier != "Free" and st.session_state.sub_start else 0
@@ -157,18 +138,20 @@ if TIERS[active_tier]["hours"] < 24:
         st.session_state.lock_until = now + (COOLDOWN_HOURS * 3600)
         sync_to_browser(); st.rerun()
 
-with st.sidebar:
+mode = render_sidebar(active_tier, days_left, daily_limit_sec)
+st.session_state.setdefault("g4f_client", Client())
+
+if mode == "💬 Chat":
     st.title(f"{APP_ICON} {APP_NAME}")
-    if active_tier == "Pro Max":
-        st.success(f"👑 **Pro Max** (24h Unlimited)\n\nValid for **{days_left} days**")
-    else:
-        badge = f"💎 **{active_tier}**" if active_tier != "Free" else "🆓 **Free Plan**"
-        sub_note = f"\n\nValid for **{days_left} days**" if active_tier != "Free" else ""
-        st.info(f"{badge} ({TIERS[active_tier]['hours']}h active/day){sub_note}")
-        components.html(f"""<div id="tbox" style="font-family:sans-serif;background:#1A1F2C;color:#00E5FF;padding:10px;border-radius:8px;text-align:center;font-weight:bold;font-size:15px;">⏳ Loading...</div>
-        <script>
-        let used = parseFloat(localStorage.getItem('ykai_used_sec') || '{st.session_state.used_sec}');
-        const lim = {daily_limit_sec}, box = document.getElementById('tbox');
-        function upd() {{
-            let r = Math.max(0, Math.floor(lim - used));
-            box.innerText = `⏳ Active Left: ${{Math.floor(r/3600)}}h ${{Math.floor((r%3600)/60)}}m ${{r%60}}s`;
+    st.caption(f"Plan: **{active_tier}** • Timer pauses when closed")
+    st.session_state.setdefault("messages", [])
+    for m in st.session_state.messages:
+        st.chat_message(m["role"]).markdown(m["content"])
+    if prompt := st.chat_input("Ask Y.K.A.I. anything..."):
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        st.chat_message("user").markdown(prompt)
+        with st.chat_message("assistant"):
+            with st.spinner("Thinking..."):
+                try:
+                    msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful AI assistant."}] + st.session_state.messages[-10:]
+                    reply = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs).choices[0].message.content
