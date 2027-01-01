@@ -105,6 +105,41 @@ def process_image_request(client, prompt_text, style_name, uploaded_img):
             continue
     st.error("Free image servers are busy right now. Please try again in a few seconds.")
 
+def run_main_ui(client, active_tier, daily_hours):
+    mode = st.sidebar.radio("Choose a tool:", ["💬 Chat", "🎨 Image Studio & Editor"])
+    if mode == "💬 Chat":
+        if st.sidebar.button("🗑️ Clear Chat"):
+            st.session_state.messages = []; st.rerun()
+        st.title(f"{APP_ICON} {APP_NAME}")
+        st.caption(f"Plan: **{active_tier}** ({daily_hours}h/day) • Timer pauses when closed")
+        st.session_state.setdefault("messages", [])
+        for m in st.session_state.messages:
+            st.chat_message(m["role"]).markdown(m["content"])
+        if prompt := st.chat_input("Ask Y.K.A.I. anything..."):
+            st.session_state.messages.append({"role": "user", "content": prompt})
+            st.chat_message("user").markdown(prompt)
+            with st.chat_message("assistant"):
+                with st.spinner("Thinking..."):
+                    try:
+                        msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful AI assistant."}] + st.session_state.messages[-10:]
+                        reply = client.chat.completions.create(model="", messages=msgs).choices[0].message.content
+                        st.markdown(reply)
+                        st.session_state.messages.append({"role": "assistant", "content": reply})
+                    except Exception as e:
+                        st.error(f"Busy—try again: {e}")
+    else:
+        st.title(f"🎨 {APP_NAME} — Image Studio & Editor")
+        uploaded = st.file_uploader("1. Upload a photo to edit (or leave empty to generate new):", type=["png", "jpg", "jpeg"])
+        if uploaded:
+            st.image(uploaded, caption="Original Photo", width=240)
+        style = st.selectbox("2. Choose Style Preset:", ["Photorealistic", "Cinematic", "3D Render", "Anime", "Minimalist Logo"])
+        hint = "3. Type your edit (e.g., 'change background to Paris')..." if uploaded else "3. Describe a safe image to create..."
+        if img_p := st.chat_input(hint):
+            st.chat_message("user").markdown(img_p)
+            with st.chat_message("assistant"):
+                with st.spinner("AI is inspecting and editing your photo..." if uploaded else "Rendering image..."):
+                    process_image_request(client, img_p, style, uploaded)
+
 active_tier = st.session_state.active_tier
 days_left = max(1, int(SUBSCRIPTION_DAYS - ((now - st.session_state.sub_start) / 86400))) if active_tier != "Free" and st.session_state.sub_start else 0
 daily_limit_sec = TIERS[active_tier]["hours"] * 3600
@@ -137,53 +172,3 @@ with st.sidebar:
         function upd() {{
             let r = Math.max(0, Math.floor(lim - used));
             box.innerText = `⏳ Active Left: ${{Math.floor(r/3600)}}h ${{Math.floor((r%3600)/60)}}m ${{r%60}}s`;
-            if (r <= 0) {{ localStorage.setItem('ykai_lock_until', String(Math.floor(Date.now()/1000) + {COOLDOWN_HOURS * 3600})); window.parent.location.reload(); }}
-        }}
-        upd(); setInterval(() => {{ if (!document.hidden) {{ used += 1; localStorage.setItem('ykai_used_sec', String(used)); upd(); }} }}, 1000);
-        </script>""", height=50)
-    if active_tier != "Pro Max":
-        with st.expander("🚀 Upgrade Daily Hours (QR)", expanded=True):
-            sp = st.selectbox("Select Plan:", ["Lite (₹100)", "Amateur (₹500)", "Pro (₹1000)", "Pro Max (₹1500)"])
-            pk = sp.split(" (")[0]
-            st.image(TIERS[pk]["qr"], caption=f"Scan to pay {TIERS[pk]['price']} / month") if os.path.exists(TIERS[pk]["qr"]) else st.error(f"Missing `{TIERS[pk]['qr']}`!")
-            sc = st.text_input("Enter Activation Code", type="password", key="side_code")
-            if st.button("🔓 Activate", key="side_act", use_container_width=True):
-                if unlocked := try_unlock_code(sc):
-                    sync_to_browser(); st.success(f"🎉 {unlocked} Plan activated!"); time.sleep(0.8); st.rerun()
-                else:
-                    st.error("Invalid code.")
-    st.divider()
-    mode = st.radio("Choose a tool:", ["💬 Chat", "🎨 Image Studio & Editor"])
-    if mode == "💬 Chat" and st.button("🗑️ Clear Chat"):
-        st.session_state.messages = []; st.rerun()
-
-st.session_state.setdefault("g4f_client", Client())
-if mode == "💬 Chat":
-    st.title(f"{APP_ICON} {APP_NAME}")
-    st.caption(f"Plan: **{active_tier}** • Timer pauses when closed")
-    st.session_state.setdefault("messages", [])
-    for m in st.session_state.messages:
-        st.chat_message(m["role"]).markdown(m["content"])
-    if prompt := st.chat_input("Ask Y.K.A.I. anything..."):
-        st.session_state.messages.append({"role": "user", "content": prompt})
-        st.chat_message("user").markdown(prompt)
-        with st.chat_message("assistant"):
-            with st.spinner("Thinking..."):
-                try:
-                                        reply = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs).choices[0].message.content
-                    st.markdown(reply)
-                    st.session_state.messages.append({"role": "assistant", "content": reply})
-                except Exception as e:
-                    st.error(f"Busy—try again: {e}")
-else:
-    st.title(f"🎨 {APP_NAME} — Image Studio & Editor")
-    uploaded = st.file_uploader("1. Upload a photo to edit (or leave empty to generate new):", type=["png", "jpg", "jpeg"])
-    if uploaded:
-        st.image(uploaded, caption="Original Photo", width=240)
-    style = st.selectbox("2. Choose Style Preset:", ["Photorealistic", "Cinematic", "3D Render", "Anime", "Minimalist Logo"])
-    hint = "3. Type your edit (e.g., 'change background to Paris')..." if uploaded else "3. Describe a safe image to create..."
-    if img_p := st.chat_input(hint):
-        st.chat_message("user").markdown(img_p)
-        with st.chat_message("assistant"):
-            with st.spinner("AI is inspecting and editing your photo..." if uploaded else "Rendering image..."):
-                process_image_request(st.session_state.g4f_client, img_p, style, uploaded)
