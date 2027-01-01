@@ -81,19 +81,32 @@ def render_upgrade_panel():
 
 def process_image_request(client, prompt_text, style_name, uploaded_img):
     fp = f"{prompt_text}, {style_name} style, sharp focus, high detail"
-    pil_img = Image.open(uploaded_img) if uploaded_img else None
-    models = ["flux", "sdxl", "dall-e-3"] if pil_img else ["flux-pro", "dall-e-3", "flux"]
-    for m_name in models:
+    if uploaded_img:
+        uploaded_img.seek(0)
+        b64_img = base64.b64encode(uploaded_img.read()).decode()
+        mime = uploaded_img.type or "image/jpeg"
         try:
-            kwargs = {"model": m_name, "prompt": fp, "response_format": "b64_json"}
-            if pil_img:
-                kwargs["image"] = pil_img
-            res = client.images.generate(**kwargs)
+            vis = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[{"role": "user", "content": [
+                    {"type": "text", "text": f"Describe this photo in rich visual detail, then apply this exact edit: '{prompt_text}' in {style_name} style. Output ONLY the final combined 1-paragraph image generation prompt."},
+                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64_img}"}}
+                ]}]
+            )
+            edited_desc = vis.choices[0].message.content.strip()
+            if edited_desc and "can't" not in edited_desc.lower() and "sorry" not in edited_desc.lower():
+                fp = edited_desc
+        except Exception:
+            fp = f"Based on the uploaded photo, {prompt_text}, {style_name} style, sharp focus"
+
+    for m_name in ["flux-pro", "dall-e-3", "flux"]:
+        try:
+            res = client.images.generate(model=m_name, prompt=fp, response_format="b64_json")
             it = res.data[0]
             img = base64.b64decode(it.b64_json) if getattr(it, "b64_json", None) else requests.get(it.url, timeout=60).content
             if img:
                 st.image(img, caption=fp)
-                st.download_button("Download Image", data=img, file_name="ykai_art.png", mime="image/png")
+                st.download_button("Download Edited Image", data=img, file_name="ykai_edited.png", mime="image/png")
                 return
         except Exception:
             continue
@@ -170,13 +183,3 @@ if mode == "💬 Chat":
         with st.chat_message("assistant"):
             with st.spinner("Thinking..."):
                 try:
-                    msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful AI assistant."}] + st.session_state.messages[-10:]
-                    reply = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs).choices[0].message.content
-                    st.markdown(reply); st.session_state.messages.append({"role": "assistant", "content": reply})
-                except Exception as e:
-                    st.error(f"Busy—try again: {e}")
-else:
-    st.title(f"🎨 {APP_NAME} — Image Studio & Editor")
-    uploaded = st.file_uploader("Upload a photo to edit (leave empty to generate from scratch):", type=["png", "jpg", "jpeg"])
-    if uploaded:
-        st.image(uploaded, caption="Original Photo", width=240)
