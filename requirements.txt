@@ -1,3 +1,5 @@
 streamlit
+requests
+extra-streamlit-components
 g4f
-gTTS
+pillow
