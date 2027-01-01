@@ -154,4 +154,20 @@ if mode == "💬 Chat":
             with st.spinner("Thinking..."):
                 try:
                     msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful AI assistant."}] + st.session_state.messages[-10:]
-                    reply = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs).choices[0].message.content
+                                        reply = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs).choices[0].message.content
+                    st.markdown(reply)
+                    st.session_state.messages.append({"role": "assistant", "content": reply})
+                except Exception as e:
+                    st.error(f"Busy—try again: {e}")
+else:
+    st.title(f"🎨 {APP_NAME} — Image Studio & Editor")
+    uploaded = st.file_uploader("1. Upload a photo to edit (or leave empty to generate new):", type=["png", "jpg", "jpeg"])
+    if uploaded:
+        st.image(uploaded, caption="Original Photo", width=240)
+    style = st.selectbox("2. Choose Style Preset:", ["Photorealistic", "Cinematic", "3D Render", "Anime", "Minimalist Logo"])
+    hint = "3. Type your edit (e.g., 'change background to Paris')..." if uploaded else "3. Describe a safe image to create..."
+    if img_p := st.chat_input(hint):
+        st.chat_message("user").markdown(img_p)
+        with st.chat_message("assistant"):
+            with st.spinner("AI is inspecting and editing your photo..." if uploaded else "Rendering image..."):
+                process_image_request(st.session_state.g4f_client, img_p, style, uploaded)
