@@ -1,9 +1,6 @@
-import os, time, base64, io, requests
-import numpy as np
-import imageio.v2 as imageio
+import os, time, base64, requests
 import streamlit as st
 import streamlit.components.v1 as components
-from PIL import Image
 from g4f.client import Client
 
 APP_NAME, APP_ICON = "Y.K.A.I.", "⚡"
@@ -47,77 +44,6 @@ def try_unlock_code(entered):
             return t_name
     return None
 
-def fetch_raw_image(client, fp):
-    for mn in ["flux-pro", "dall-e-3", "flux"]:
-        try:
-            res = client.images.generate(model=mn, prompt=fp, response_format="b64_json")
-            it = res.data[0]
-            img = base64.b64decode(it.b64_json) if getattr(it, "b64_json", None) else requests.get(it.url, timeout=60).content
-            if img:
-                return img
-        except Exception:
-            continue
-    return None
-
-def process_image_request(client, prompt_text, style_name, uploaded_img):
-    fp = f"{prompt_text}, {style_name} style, sharp focus, high detail"
-    if uploaded_img:
-        uploaded_img.seek(0)
-        b64_img = base64.b64encode(uploaded_img.read()).decode()
-        mime = uploaded_img.type or "image/jpeg"
-        try:
-            vis = client.chat.completions.create(model="gpt-4o-mini", messages=[{"role": "user", "content": [
-                {"type": "text", "text": f"Describe this photo in detail, then apply this edit: '{prompt_text}' in {style_name} style. Output ONLY the final combined 1-paragraph image prompt."},
-                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64_img}"}}
-            ]}])
-            desc = vis.choices[0].message.content.strip()
-            if desc and "can't" not in desc.lower() and "sorry" not in desc.lower():
-                fp = desc
-        except Exception:
-            fp = f"Based on the uploaded photo, {prompt_text}, {style_name} style, sharp focus"
-    img = fetch_raw_image(client, fp)
-    if img:
-        st.image(img, caption=fp)
-        st.download_button("Download Edited Image", data=img, file_name="ykai_edited.png", mime="image/png")
-    else:
-        st.error("Free image servers are busy right now. Please try again in a few seconds.")
-
-def process_video_request(client, prompt_text):
-    try:
-        if hasattr(client, "media") and hasattr(client.media, "generate"):
-            v_res = client.media.generate(model="sora", prompt=prompt_text)
-            v_url = getattr(v_res.data[0], "url", None)
-            if v_url:
-                v_bytes = requests.get(v_url, timeout=90).content
-                st.video(v_bytes)
-                st.download_button("Download MP4 Video", data=v_bytes, file_name="ykai_video.mp4", mime="video/mp4")
-                return
-    except Exception:
-        pass
-    scenes = [
-        f"{prompt_text}, wide establishing shot, cinematic lighting, 8k",
-        f"{prompt_text}, dynamic medium action shot, dramatic angle, 8k",
-        f"{prompt_text}, close-up detailed shot, golden hour lighting, 8k"
-    ]
-    frames = []
-    for sc in scenes:
-        raw = fetch_raw_image(client, sc)
-        if raw:
-            pil = Image.open(io.BytesIO(raw)).convert("RGB").resize((640, 640))
-            for step in range(20):
-                z = 1.0 + (step * 0.005)
-                nw, nh = int(640 / z), int(640 / z)
-                left, top = (640 - nw) // 2, (640 - nh) // 2
-                frames.append(np.array(pil.crop((left, top, left + nw, top + nh)).resize((640, 640))))
-    if frames:
-        imageio.mimsave("ykai_video.mp4", frames, fps=12)
-        with open("ykai_video.mp4", "rb") as f:
-            v_bytes = f.read()
-        st.video(v_bytes)
-        st.download_button("Download MP4 Video", data=v_bytes, file_name="ykai_video.mp4", mime="video/mp4")
-    else:
-        st.error("Free video servers are busy right now. Please try again in a few seconds.")
-
 def render_upgrade_panel():
     st.subheader("💎 Upgrade Your Daily Limit (30-Day Plans)")
     sel = st.radio("Select a monthly plan:", [
@@ -137,6 +63,35 @@ def render_upgrade_panel():
                 sync_to_browser(); st.success(f"🎉 {unlocked} Plan activated for 30 days!"); time.sleep(0.8); st.rerun()
             else:
                 st.error("Invalid activation code.")
+
+def process_image_request(client, prompt_text, style_name, uploaded_img):
+    fp = f"{prompt_text}, {style_name} style, sharp focus, high detail"
+    if uploaded_img:
+        uploaded_img.seek(0)
+        b64_img = base64.b64encode(uploaded_img.read()).decode()
+        mime = uploaded_img.type or "image/jpeg"
+        try:
+            vis = client.chat.completions.create(model="gpt-4o-mini", messages=[{"role": "user", "content": [
+                {"type": "text", "text": f"Describe this photo in detail, then apply this edit: '{prompt_text}' in {style_name} style. Output ONLY the final combined 1-paragraph image prompt."},
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64_img}"}}
+            ]}])
+            desc = vis.choices[0].message.content.strip()
+            if desc and "can't" not in desc.lower() and "sorry" not in desc.lower():
+                fp = desc
+        except Exception:
+            fp = f"Based on the uploaded photo, {prompt_text}, {style_name} style, sharp focus"
+    for mn in ["flux-pro", "dall-e-3", "flux"]:
+        try:
+            res = client.images.generate(model=mn, prompt=fp, response_format="b64_json")
+            it = res.data[0]
+            img = base64.b64decode(it.b64_json) if getattr(it, "b64_json", None) else requests.get(it.url, timeout=60).content
+            if img:
+                st.image(img, caption=fp)
+                st.download_button("Download Edited Image", data=img, file_name="ykai_edited.png", mime="image/png")
+                return
+        except Exception:
+            continue
+    st.error("Free image servers are busy right now. Please try again in a few seconds.")
 
 active_tier = st.session_state.active_tier
 days_left = max(1, int(SUBSCRIPTION_DAYS - ((now - st.session_state.sub_start) / 86400))) if active_tier != "Free" and st.session_state.sub_start else 0
@@ -169,3 +124,35 @@ with st.sidebar:
         with st.expander("🚀 Upgrade Daily Hours (QR)", expanded=True):
             sp = st.selectbox("Select Plan:", ["Lite (₹100)", "Amateur (₹500)", "Pro (₹1000)", "Pro Max (₹1500)"])
             pk = sp.split(" ")[0]
+            st.image(TIERS[pk]["qr"], caption=f"Scan to pay {TIERS[pk]['price']} / month") if os.path.exists(TIERS[pk]["qr"]) else st.error(f"Missing `{TIERS[pk]['qr']}`!")
+            sc = st.text_input("Enter Activation Code", type="password", key="side_code")
+            if st.button("🔓 Activate", key="side_act", use_container_width=True):
+                if unlocked := try_unlock_code(sc):
+                    sync_to_browser(); st.success(f"🎉 {unlocked} Plan activated!"); time.sleep(0.8); st.rerun()
+                else:
+                    st.error("Invalid code.")
+    st.divider()
+    mode = st.radio("Choose a tool:", ["💬 Chat", "🎨 Image Studio & Editor"])
+    if mode == "💬 Chat" and st.button("🗑️ Clear Chat"):
+        st.session_state.messages = []; st.rerun()
+
+st.session_state.setdefault("g4f_client", Client())
+if mode == "💬 Chat":
+    st.title(f"{APP_ICON} {APP_NAME}")
+    st.caption(f"Plan: **{active_tier}** • Timer pauses when closed")
+    st.session_state.setdefault("messages", [])
+    for m in st.session_state.messages:
+        st.chat_message(m["role"]).markdown(m["content"])
+    if prompt := st.chat_input("Ask Y.K.A.I. anything..."):
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        st.chat_message("user").markdown(prompt)
+        with st.chat_message("assistant"):
+            with st.spinner("Thinking..."):
+                try:
+                    msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful AI assistant."}] + st.session_state.messages[-10:]
+                    reply = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs).choices[0].message.content
+                    st.markdown(reply)
+                    st.session_state.messages.append({"role": "assistant", "content": reply})
+                except Exception as e:
+                    st.error(f"Busy—try again: {e}")
+else:
