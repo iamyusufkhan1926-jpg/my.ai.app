@@ -170,4 +170,60 @@ def run_app():
             st.info(f"{badge} ({TIERS[active_tier]['hours']}h active/day){sub_note}")
             timer_html = f"<div id='tbox' style='font-family:sans-serif;background:#1A1F2C;color:#00E5FF;padding:10px;border-radius:8px;text-align:center;font-weight:bold;font-size:15px;'>⏳ Loading...</div><script>let used=parseFloat(localStorage.getItem('ykai_used_sec')||'{st.session_state.used_sec}');const lim={daily_limit_sec},box=document.getElementById('tbox');function upd(){{let r=Math.max(0,Math.floor(lim-used));box.innerText='⏳ Active Left: '+Math.floor(r/3600)+'h '+Math.floor((r%3600)/60)+'m '+(r%60)+'s';if(r<=0){{localStorage.setItem('ykai_lock_until',String(Math.floor(Date.now()/1000)+{COOLDOWN_HOURS*3600}));window.parent.location.reload();}}}}upd();setInterval(()=>{{if(!document.hidden){{used+=1;localStorage.setItem('ykai_used_sec',String(used));upd();}}}},1000);</script>"
             components.html(timer_html, height=50)
-        if active_tier != "Pro Max":
+                if active_tier != "Pro Max":
+            with st.expander("🚀 Upgrade Daily Hours (QR)", expanded=True):
+                sp = st.selectbox("Select Plan:", ["Lite (₹100)", "Amateur (₹500)", "Pro (₹1000)", "Pro Max (₹1500)"])
+                pk = sp.split(" (")[0]
+                st.image(TIERS[pk]["qr"], caption=f"Scan to pay {TIERS[pk]['price']} / month") if os.path.exists(TIERS[pk]["qr"]) else st.error(f"Missing `{TIERS[pk]['qr']}`!")
+                sc = st.text_input("Enter Activation Code", type="password", key="side_code")
+                if st.button("🔓 Activate", key="side_act", use_container_width=True):
+                    if unlocked := try_unlock_code(sc):
+                        sync_to_browser(); st.success(f"🎉 {unlocked} Plan activated!"); time.sleep(0.8); st.rerun()
+                    else:
+                        st.error("Invalid code.")
+        st.divider()
+        mode = st.radio("Choose a tool:", ["💬 Chat", "🎨 Image Studio & Editor", "🎬 Video Studio"])
+        if mode == "💬 Chat" and st.button("🗑️ Clear Chat"):
+            st.session_state.messages = []; st.rerun()
+
+    st.session_state.setdefault("g4f_client", Client())
+    if mode == "💬 Chat":
+        st.title(f"{APP_ICON} {APP_NAME}")
+        st.caption(f"Plan: **{active_tier}** • Timer pauses when closed")
+        st.session_state.setdefault("messages", [])
+        for m in st.session_state.messages:
+            st.chat_message(m["role"]).markdown(m["content"])
+        if prompt := st.chat_input("Ask Y.K.A.I. anything..."):
+            st.session_state.messages.append({"role": "user", "content": prompt})
+            st.chat_message("user").markdown(prompt)
+            with st.chat_message("assistant"):
+                with st.spinner("Thinking..."):
+                    try:
+                        msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful AI assistant."}] + st.session_state.messages[-10:]
+                        reply = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs).choices[0].message.content
+                        st.markdown(reply)
+                        st.session_state.messages.append({"role": "assistant", "content": reply})
+                    except Exception as e:
+                        st.error(f"Busy—try again: {e}")
+    elif mode == "🎨 Image Studio & Editor":
+        st.title(f"🎨 {APP_NAME} — Image Studio & Editor")
+        uploaded = st.file_uploader("1. Upload a photo to edit (or leave empty to generate new):", type=["png", "jpg", "jpeg"])
+        if uploaded:
+            st.image(uploaded, caption="Original Photo", width=240)
+        style = st.selectbox("2. Choose Style Preset:", ["Photorealistic", "Cinematic", "3D Render", "Anime", "Minimalist Logo"])
+        hint = "3. Type your edit (e.g., 'change background to Paris')..." if uploaded else "3. Describe a safe image to create..."
+        if img_p := st.chat_input(hint):
+            st.chat_message("user").markdown(img_p)
+            with st.chat_message("assistant"):
+                with st.spinner("AI is inspecting and editing your photo..." if uploaded else "Rendering image..."):
+                    process_image_request(st.session_state.g4f_client, img_p, style, uploaded)
+    else:
+        st.title(f"🎬 {APP_NAME} — Video Studio")
+        st.caption("Describe a scene and wait ~30 seconds for your playable MP4 video to render!")
+        if vid_p := st.chat_input("Describe the video you want to create..."):
+            st.chat_message("user").markdown(vid_p)
+            with st.chat_message("assistant"):
+                with st.spinner("Generating playable MP4 video..."):
+                    process_video_request(st.session_state.g4f_client, vid_p)
+
+run_app()
