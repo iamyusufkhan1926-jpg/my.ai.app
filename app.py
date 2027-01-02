@@ -168,4 +168,4 @@ with st.sidebar:
     if active_tier != "Pro Max":
         with st.expander("🚀 Upgrade Daily Hours (QR)", expanded=True):
             sp = st.selectbox("Select Plan:", ["Lite (₹100)", "Amateur (₹500)", "Pro (₹1000)", "Pro Max (₹1500)"])
-            pk = sp.split(" (")[0]
+            pk = sp.split(" ")[0]
