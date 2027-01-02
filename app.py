@@ -83,7 +83,6 @@ def process_image_request(client, prompt_text, style_name, uploaded_img):
         st.error("Free image servers are busy right now. Please try again in a few seconds.")
 
 def process_video_request(client, prompt_text):
-    # 1. Try direct g4f AI video generation first
     try:
         if hasattr(client, "media") and hasattr(client.media, "generate"):
             v_res = client.media.generate(model="sora", prompt=prompt_text)
@@ -95,8 +94,6 @@ def process_video_request(client, prompt_text):
                 return
     except Exception:
         pass
-
-    # 2. Reliable Free Fallback: Generate 3 cinematic scenes and render a smooth zoomed MP4 video
     scenes = [
         f"{prompt_text}, wide establishing shot, cinematic lighting, 8k",
         f"{prompt_text}, dynamic medium action shot, dramatic angle, 8k",
@@ -111,8 +108,7 @@ def process_video_request(client, prompt_text):
                 z = 1.0 + (step * 0.005)
                 nw, nh = int(640 / z), int(640 / z)
                 left, top = (640 - nw) // 2, (640 - nh) // 2
-                zoomed = pil.crop((left, top, left + nw, top + nh)).resize((640, 640))
-                frames.append(np.array(zoomed))
+                frames.append(np.array(pil.crop((left, top, left + nw, top + nh)).resize((640, 640))))
     if frames:
         imageio.mimsave("ykai_video.mp4", frames, fps=12)
         with open("ykai_video.mp4", "rb") as f:
@@ -142,88 +138,34 @@ def render_upgrade_panel():
             else:
                 st.error("Invalid activation code.")
 
-def run_app():
-    active_tier = st.session_state.active_tier
-    days_left = max(1, int(SUBSCRIPTION_DAYS - ((now - st.session_state.sub_start) / 86400))) if active_tier != "Free" and st.session_state.sub_start else 0
-    daily_limit_sec = TIERS[active_tier]["hours"] * 3600
+active_tier = st.session_state.active_tier
+days_left = max(1, int(SUBSCRIPTION_DAYS - ((now - st.session_state.sub_start) / 86400))) if active_tier != "Free" and st.session_state.sub_start else 0
+daily_limit_sec = TIERS[active_tier]["hours"] * 3600
 
-    if TIERS[active_tier]["hours"] < 24:
-        if st.session_state.lock_until > now:
-            sl = int(st.session_state.lock_until - now)
-            st.title(f"⏳ {APP_NAME} — Daily Limit Reached ({active_tier} Plan)")
-            st.warning(f"You used all **{TIERS[active_tier]['hours']} hours**. Next session unlocks in **{sl // 3600}h {(sl % 3600) // 60}m**, or upgrade below:")
-            render_upgrade_panel(); st.stop()
-        elif st.session_state.lock_until > 0 and now >= st.session_state.lock_until:
-            st.session_state.used_sec, st.session_state.lock_until = 0, 0
-            sync_to_browser()
-        if st.session_state.used_sec >= daily_limit_sec:
-            st.session_state.lock_until = now + (COOLDOWN_HOURS * 3600)
-            sync_to_browser(); st.rerun()
+if TIERS[active_tier]["hours"] < 24:
+    if st.session_state.lock_until > now:
+        sl = int(st.session_state.lock_until - now)
+        st.title(f"⏳ {APP_NAME} — Daily Limit Reached ({active_tier} Plan)")
+        st.warning(f"You used all **{TIERS[active_tier]['hours']} hours**. Next session unlocks in **{sl // 3600}h {(sl % 3600) // 60}m**, or upgrade below:")
+        render_upgrade_panel(); st.stop()
+    elif st.session_state.lock_until > 0 and now >= st.session_state.lock_until:
+        st.session_state.used_sec, st.session_state.lock_until = 0, 0
+        sync_to_browser()
+    if st.session_state.used_sec >= daily_limit_sec:
+        st.session_state.lock_until = now + (COOLDOWN_HOURS * 3600)
+        sync_to_browser(); st.rerun()
 
-    with st.sidebar:
-        st.title(f"{APP_ICON} {APP_NAME}")
-        if active_tier == "Pro Max":
-            st.success(f"👑 **Pro Max** (24h Unlimited)\n\nValid for **{days_left} days**")
-        else:
-            badge = f"💎 **{active_tier}**" if active_tier != "Free" else "🆓 **Free Plan**"
-            sub_note = f"\n\nValid for **{days_left} days**" if active_tier != "Free" else ""
-            st.info(f"{badge} ({TIERS[active_tier]['hours']}h active/day){sub_note}")
-            timer_html = f"<div id='tbox' style='font-family:sans-serif;background:#1A1F2C;color:#00E5FF;padding:10px;border-radius:8px;text-align:center;font-weight:bold;font-size:15px;'>⏳ Loading...</div><script>let used=parseFloat(localStorage.getItem('ykai_used_sec')||'{st.session_state.used_sec}');const lim={daily_limit_sec},box=document.getElementById('tbox');function upd(){{let r=Math.max(0,Math.floor(lim-used));box.innerText='⏳ Active Left: '+Math.floor(r/3600)+'h '+Math.floor((r%3600)/60)+'m '+(r%60)+'s';if(r<=0){{localStorage.setItem('ykai_lock_until',String(Math.floor(Date.now()/1000)+{COOLDOWN_HOURS*3600}));window.parent.location.reload();}}}}upd();setInterval(()=>{{if(!document.hidden){{used+=1;localStorage.setItem('ykai_used_sec',String(used));upd();}}}},1000);</script>"
-            components.html(timer_html, height=50)
-                if active_tier != "Pro Max":
-            with st.expander("🚀 Upgrade Daily Hours (QR)", expanded=True):
-                sp = st.selectbox("Select Plan:", ["Lite (₹100)", "Amateur (₹500)", "Pro (₹1000)", "Pro Max (₹1500)"])
-                pk = sp.split(" (")[0]
-                st.image(TIERS[pk]["qr"], caption=f"Scan to pay {TIERS[pk]['price']} / month") if os.path.exists(TIERS[pk]["qr"]) else st.error(f"Missing `{TIERS[pk]['qr']}`!")
-                sc = st.text_input("Enter Activation Code", type="password", key="side_code")
-                if st.button("🔓 Activate", key="side_act", use_container_width=True):
-                    if unlocked := try_unlock_code(sc):
-                        sync_to_browser(); st.success(f"🎉 {unlocked} Plan activated!"); time.sleep(0.8); st.rerun()
-                    else:
-                        st.error("Invalid code.")
-        st.divider()
-        mode = st.radio("Choose a tool:", ["💬 Chat", "🎨 Image Studio & Editor", "🎬 Video Studio"])
-        if mode == "💬 Chat" and st.button("🗑️ Clear Chat"):
-            st.session_state.messages = []; st.rerun()
-
-    st.session_state.setdefault("g4f_client", Client())
-    if mode == "💬 Chat":
-        st.title(f"{APP_ICON} {APP_NAME}")
-        st.caption(f"Plan: **{active_tier}** • Timer pauses when closed")
-        st.session_state.setdefault("messages", [])
-        for m in st.session_state.messages:
-            st.chat_message(m["role"]).markdown(m["content"])
-        if prompt := st.chat_input("Ask Y.K.A.I. anything..."):
-            st.session_state.messages.append({"role": "user", "content": prompt})
-            st.chat_message("user").markdown(prompt)
-            with st.chat_message("assistant"):
-                with st.spinner("Thinking..."):
-                    try:
-                        msgs = [{"role": "system", "content": "You are Y.K.A.I., a helpful AI assistant."}] + st.session_state.messages[-10:]
-                        reply = st.session_state.g4f_client.chat.completions.create(model="", messages=msgs).choices[0].message.content
-                        st.markdown(reply)
-                        st.session_state.messages.append({"role": "assistant", "content": reply})
-                    except Exception as e:
-                        st.error(f"Busy—try again: {e}")
-    elif mode == "🎨 Image Studio & Editor":
-        st.title(f"🎨 {APP_NAME} — Image Studio & Editor")
-        uploaded = st.file_uploader("1. Upload a photo to edit (or leave empty to generate new):", type=["png", "jpg", "jpeg"])
-        if uploaded:
-            st.image(uploaded, caption="Original Photo", width=240)
-        style = st.selectbox("2. Choose Style Preset:", ["Photorealistic", "Cinematic", "3D Render", "Anime", "Minimalist Logo"])
-        hint = "3. Type your edit (e.g., 'change background to Paris')..." if uploaded else "3. Describe a safe image to create..."
-        if img_p := st.chat_input(hint):
-            st.chat_message("user").markdown(img_p)
-            with st.chat_message("assistant"):
-                with st.spinner("AI is inspecting and editing your photo..." if uploaded else "Rendering image..."):
-                    process_image_request(st.session_state.g4f_client, img_p, style, uploaded)
+with st.sidebar:
+    st.title(f"{APP_ICON} {APP_NAME}")
+    if active_tier == "Pro Max":
+        st.success(f"👑 **Pro Max** (24h Unlimited)\n\nValid for **{days_left} days**")
     else:
-        st.title(f"🎬 {APP_NAME} — Video Studio")
-        st.caption("Describe a scene and wait ~30 seconds for your playable MP4 video to render!")
-        if vid_p := st.chat_input("Describe the video you want to create..."):
-            st.chat_message("user").markdown(vid_p)
-            with st.chat_message("assistant"):
-                with st.spinner("Generating playable MP4 video..."):
-                    process_video_request(st.session_state.g4f_client, vid_p)
-
-run_app()
+        badge = f"💎 **{active_tier}**" if active_tier != "Free" else "🆓 **Free Plan**"
+        sub_note = f"\n\nValid for **{days_left} days**" if active_tier != "Free" else ""
+        st.info(f"{badge} ({TIERS[active_tier]['hours']}h active/day){sub_note}")
+        timer_html = f"<div id='tbox' style='font-family:sans-serif;background:#1A1F2C;color:#00E5FF;padding:10px;border-radius:8px;text-align:center;font-weight:bold;font-size:15px;'>⏳ Loading...</div><script>let used=parseFloat(localStorage.getItem('ykai_used_sec')||'{st.session_state.used_sec}');const lim={daily_limit_sec},box=document.getElementById('tbox');function upd(){{let r=Math.max(0,Math.floor(lim-used));box.innerText='⏳ Active Left: '+Math.floor(r/3600)+'h '+Math.floor((r%3600)/60)+'m '+(r%60)+'s';if(r<=0){{localStorage.setItem('ykai_lock_until',String(Math.floor(Date.now()/1000)+{COOLDOWN_HOURS*3600}));window.parent.location.reload();}}}}upd();setInterval(()=>{{if(!document.hidden){{used+=1;localStorage.setItem('ykai_used_sec',String(used));upd();}}}},1000);</script>"
+        components.html(timer_html, height=50)
+    if active_tier != "Pro Max":
+        with st.expander("🚀 Upgrade Daily Hours (QR)", expanded=True):
+            sp = st.selectbox("Select Plan:", ["Lite (₹100)", "Amateur (₹500)", "Pro (₹1000)", "Pro Max (₹1500)"])
+            pk = sp.split(" (")[0]
